@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
@@ -96,6 +97,7 @@ fun ModalExpressiveQueueSidebar(
     onBeginPreviewScrub: () -> Unit,
     onScrubPreview: (Long) -> Unit,
     onEndPreviewScrub: () -> Unit,
+    onLocateActive: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -164,6 +166,7 @@ fun ModalExpressiveQueueSidebar(
                     onBeginPreviewScrub = onBeginPreviewScrub,
                     onScrubPreview = onScrubPreview,
                     onEndPreviewScrub = onEndPreviewScrub,
+                    onLocateActive = onLocateActive,
                     onClose = onClose,
                     modifier = Modifier
                         .statusBarsPadding()
@@ -192,6 +195,7 @@ fun DockedExpressiveQueueSidebar(
     onBeginPreviewScrub: () -> Unit,
     onScrubPreview: (Long) -> Unit,
     onEndPreviewScrub: () -> Unit,
+    onLocateActive: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -220,6 +224,7 @@ fun DockedExpressiveQueueSidebar(
             onBeginPreviewScrub = onBeginPreviewScrub,
             onScrubPreview = onScrubPreview,
             onEndPreviewScrub = onEndPreviewScrub,
+            onLocateActive = onLocateActive,
             onClose = onClose,
         )
     }
@@ -242,6 +247,7 @@ private fun QueueSidebarContent(
     onBeginPreviewScrub: () -> Unit,
     onScrubPreview: (Long) -> Unit,
     onEndPreviewScrub: () -> Unit,
+    onLocateActive: () -> Unit,
     onClose: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -283,8 +289,22 @@ private fun QueueSidebarContent(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            FilledTonalIconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close queue")
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (activeVideo != null) {
+                    IconButton(onClick = onLocateActive) {
+                        Icon(
+                            Icons.Rounded.MyLocation,
+                            contentDescription = "Locate now playing",
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                FilledTonalIconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close queue")
+                }
             }
         }
 
@@ -356,6 +376,7 @@ private fun QueueSidebarContent(
             if (activeVideo != null && !activeIsListed) {
                 item(key = "pinned_now_playing") {
                     Surface(
+                        onClick = onLocateActive,
                         shape = MaterialTheme.shapes.medium,
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),

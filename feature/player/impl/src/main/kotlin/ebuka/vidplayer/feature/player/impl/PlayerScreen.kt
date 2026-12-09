@@ -91,6 +91,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,6 +125,7 @@ import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import kotlin.math.roundToInt
 
@@ -143,6 +145,8 @@ fun PlayerScreen(
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     val queueListState = rememberLazyListState()
+    val coroutineScope = rememberCoroutineScope()
+    var lastAnchoredVideoId by remember { mutableStateOf<String?>(null) }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var hudState by remember { mutableStateOf<GestureHudState>(GestureHudState.None) }
@@ -162,7 +166,39 @@ fun PlayerScreen(
     }
 
     LaunchedEffect(state.queueQuery) {
-        queueListState.scrollToItem(0)
+        if (state.queueQuery.isNotBlank()) {
+            queueListState.scrollToItem(0)
+        }
+    }
+
+    LaunchedEffect(state.queueOpen, state.activeVideo?.id, state.queueVideos.size, state.queueQuery) {
+        val activeId = state.activeVideo?.id ?: return@LaunchedEffect
+        if (!state.queueOpen || state.queueQuery.isNotBlank()) return@LaunchedEffect
+        if (lastAnchoredVideoId == activeId) return@LaunchedEffect
+
+        val activeIndex = state.queueVideos.indexOfFirst { it.id == activeId }
+        if (activeIndex >= 0) {
+            queueListState.scrollToItem((activeIndex - 2).coerceAtLeast(0))
+            lastAnchoredVideoId = activeId
+        }
+    }
+
+    val locateActiveInQueue: () -> Unit = {
+        val activeId = state.activeVideo?.id
+        if (activeId != null) {
+            if (state.queueQuery.isNotBlank()) {
+                lastAnchoredVideoId = null
+                viewModel.onQueueQueryChange("")
+            } else {
+                val activeIndex = state.queueVideos.indexOfFirst { it.id == activeId }
+                if (activeIndex >= 0) {
+                    lastAnchoredVideoId = activeId
+                    coroutineScope.launch {
+                        queueListState.animateScrollToItem((activeIndex - 2).coerceAtLeast(0))
+                    }
+                }
+            }
+        }
     }
 
     LaunchedEffect(controlsVisible, state.isPlaying, state.controlsLocked, isSliderScrubbing, speedMenuExpanded) {
@@ -501,6 +537,7 @@ fun PlayerScreen(
                             onBeginPreviewScrub = viewModel::beginQueuePreviewScrub,
                             onScrubPreview = viewModel::scrubQueuePreview,
                             onEndPreviewScrub = viewModel::endQueuePreviewScrub,
+                            onLocateActive = locateActiveInQueue,
                             onClose = viewModel::closeQueue,
                         )
                     }
@@ -527,6 +564,7 @@ fun PlayerScreen(
                 onBeginPreviewScrub = viewModel::beginQueuePreviewScrub,
                 onScrubPreview = viewModel::scrubQueuePreview,
                 onEndPreviewScrub = viewModel::endQueuePreviewScrub,
+                onLocateActive = locateActiveInQueue,
                 onClose = viewModel::closeQueue,
             )
         }
