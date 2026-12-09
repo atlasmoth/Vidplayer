@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.SortDirection
@@ -29,7 +30,9 @@ class PreferencesRepository(private val context: Context) {
                 ?: SortField.CREATED_AT,
             sortDirection = prefs[KEY_SORT_DIRECTION]?.let { runCatching { SortDirection.valueOf(it) }.getOrNull() }
                 ?: SortDirection.DESC,
-            theaterMode = prefs[KEY_THEATER_MODE] ?: false,
+            displayMode = prefs[KEY_DISPLAY_MODE]?.let { runCatching { PlayerDisplayMode.valueOf(it) }.getOrNull() }
+                ?: PlayerDisplayMode.THEATER,
+            liveNotificationsEnabled = prefs[KEY_LIVE_NOTIFICATIONS] ?: true,
             volume = (prefs[KEY_VOLUME] ?: 1f).coerceIn(0f, 1f),
             muted = prefs[KEY_MUTED] ?: false,
             playbackSpeed = (prefs[KEY_PLAYBACK_SPEED] ?: 1f).coerceIn(0.25f, 3f),
@@ -56,8 +59,12 @@ class PreferencesRepository(private val context: Context) {
         context.preferencesDataStore.edit { it[KEY_SORT_DIRECTION] = direction.name }
     }
 
-    suspend fun setTheaterMode(enabled: Boolean) {
-        context.preferencesDataStore.edit { it[KEY_THEATER_MODE] = enabled }
+    suspend fun setDisplayMode(mode: PlayerDisplayMode) {
+        context.preferencesDataStore.edit { it[KEY_DISPLAY_MODE] = mode.name }
+    }
+
+    suspend fun setLiveNotificationsEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_LIVE_NOTIFICATIONS] = enabled }
     }
 
     suspend fun setVolume(volume: Float, muted: Boolean) {
@@ -91,7 +98,8 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_ACTIVE_SOURCE = stringPreferencesKey("active_source_id")
         private val KEY_SORT_FIELD = stringPreferencesKey("sort_field")
         private val KEY_SORT_DIRECTION = stringPreferencesKey("sort_direction")
-        private val KEY_THEATER_MODE = booleanPreferencesKey("theater_mode")
+        private val KEY_DISPLAY_MODE = stringPreferencesKey("display_mode")
+        private val KEY_LIVE_NOTIFICATIONS = booleanPreferencesKey("live_notifications")
         private val KEY_VOLUME = floatPreferencesKey("volume")
         private val KEY_MUTED = booleanPreferencesKey("muted")
         private val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")

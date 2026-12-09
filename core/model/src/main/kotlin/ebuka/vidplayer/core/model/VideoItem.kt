@@ -14,6 +14,7 @@ data class VideoItem(
     val durationMs: Long = 0L,
     val createdAtMs: Long = 0L,
     val modifiedAtMs: Long = 0L,
+    val lastViewedAtMs: Long = 0L,
     val extension: String = "",
     val mimeType: String? = null,
     val relativePath: String = "",

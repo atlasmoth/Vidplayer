@@ -12,6 +12,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.inspector.frame.FrameExtractor
 import ebuka.vidplayer.core.model.VideoItem
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
@@ -20,6 +21,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -88,33 +90,24 @@ class ThumbnailGenerator(private val context: Context) {
         }
 
         try {
-            concurrencyGate.withPermit {
-                val rechecked = findExistingCachedPath(video.id, video.modifiedAtMs)
-                if (rechecked != null && video.durationMs > 0L) {
-                    return@withPermit ExtractedMediaMeta(rechecked, video.durationMs)
+            var lastDuration = video.durationMs
+            for (attempt in 0 until MAX_RETRIES) {
+                if (attempt > 0) {
+                    delay(RETRY_BACKOFF_MS[attempt - 1])
                 }
 
-                val targetFile = targetFileFor(video.id, video.modifiedAtMs)
-                val uri = Uri.parse(video.uri)
-
-                if (rechecked != null) {
-                    val dur = extractDurationOnly(uri)
-                    return@withPermit ExtractedMediaMeta(rechecked, dur)
+                val outcome = concurrencyGate.withPermit {
+                    extractOnce(video, lastDuration)
                 }
 
-                val retrieverMeta = extractFastWithRetriever(uri, video.durationMs, targetFile)
-                if (retrieverMeta.thumbnailPath != null) {
-                    return@withPermit retrieverMeta
+                if (outcome.meta.durationMs > 0L) {
+                    lastDuration = outcome.meta.durationMs
                 }
-
-                val docThumbPath = extractWithDocumentsProvider(uri, targetFile)
-                if (docThumbPath != null) {
-                    return@withPermit ExtractedMediaMeta(docThumbPath, retrieverMeta.durationMs)
+                if (outcome.meta.thumbnailPath != null || !outcome.retryable) {
+                    return@withContext outcome.meta
                 }
-
-                val media3Path = extractAndSaveWithMedia3(uri, targetFile)
-                ExtractedMediaMeta(media3Path, retrieverMeta.durationMs)
             }
+            ExtractedMediaMeta(null, lastDuration)
         } finally {
             if (!isBackgroundPreload) {
                 activeVisibleRequests.decrementAndGet()
@@ -122,15 +115,54 @@ class ThumbnailGenerator(private val context: Context) {
         }
     }
 
+    private data class AttemptOutcome(
+        val meta: ExtractedMediaMeta,
+        val retryable: Boolean,
+    )
+
+    private suspend fun extractOnce(video: VideoItem, knownDurationMs: Long): AttemptOutcome {
+        val rechecked = findExistingCachedPath(video.id, video.modifiedAtMs)
+        if (rechecked != null && knownDurationMs > 0L) {
+            return AttemptOutcome(ExtractedMediaMeta(rechecked, knownDurationMs), retryable = false)
+        }
+
+        val targetFile = targetFileFor(video.id, video.modifiedAtMs)
+        val uri = Uri.parse(video.uri)
+
+        if (rechecked != null) {
+            val dur = extractDurationOnly(uri)
+            return AttemptOutcome(ExtractedMediaMeta(rechecked, dur), retryable = false)
+        }
+
+        val retrieverOutcome = extractFastWithRetriever(uri, knownDurationMs, targetFile)
+        if (retrieverOutcome.meta.thumbnailPath != null || !retrieverOutcome.retryable) {
+            return retrieverOutcome
+        }
+
+        val docThumbPath = extractWithDocumentsProvider(uri, targetFile)
+        if (docThumbPath != null) {
+            return AttemptOutcome(
+                ExtractedMediaMeta(docThumbPath, retrieverOutcome.meta.durationMs),
+                retryable = false,
+            )
+        }
+
+        val media3Path = extractAndSaveWithMedia3(uri, targetFile)
+        return AttemptOutcome(
+            ExtractedMediaMeta(media3Path, retrieverOutcome.meta.durationMs),
+            retryable = media3Path == null,
+        )
+    }
+
     private fun extractFastWithRetriever(
         uri: Uri,
         knownDurationMs: Long,
         targetFile: File,
-    ): ExtractedMediaMeta {
+    ): AttemptOutcome {
         val retriever = MediaMetadataRetriever()
         var duration = knownDurationMs
         try {
-            retriever.setDataSource(context, uri)
+            setDataSourceCompat(retriever, uri)
             if (duration <= 0L) {
                 duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                     ?.toLongOrNull() ?: 0L
@@ -158,18 +190,32 @@ class ThumbnailGenerator(private val context: Context) {
             }
 
             if (bmp == null || bmp.isRecycled) {
-                return ExtractedMediaMeta(null, duration)
+                return AttemptOutcome(ExtractedMediaMeta(null, duration), retryable = true)
             }
 
             val savedPath = saveScaled(bmp, targetFile, recycleSource = true)
-            return ExtractedMediaMeta(savedPath, duration)
+            return AttemptOutcome(ExtractedMediaMeta(savedPath, duration), retryable = false)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: FileNotFoundException) {
+            return AttemptOutcome(ExtractedMediaMeta(null, duration), retryable = false)
+        } catch (_: SecurityException) {
+            return AttemptOutcome(ExtractedMediaMeta(null, duration), retryable = false)
         } catch (_: Exception) {
-            return ExtractedMediaMeta(null, duration)
+            return AttemptOutcome(ExtractedMediaMeta(null, duration), retryable = true)
         } finally {
             try {
                 retriever.release()
             } catch (_: Exception) {
             }
+        }
+    }
+
+    private fun setDataSourceCompat(retriever: MediaMetadataRetriever, uri: Uri) {
+        if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
+            retriever.setDataSource(uri.path)
+        } else {
+            retriever.setDataSource(context, uri)
         }
     }
 
@@ -205,7 +251,7 @@ class ThumbnailGenerator(private val context: Context) {
     private fun extractDurationOnly(uri: Uri): Long {
         val retriever = MediaMetadataRetriever()
         return try {
-            retriever.setDataSource(context, uri)
+            setDataSourceCompat(retriever, uri)
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         } catch (_: Exception) {
             0L
@@ -258,5 +304,7 @@ class ThumbnailGenerator(private val context: Context) {
     companion object {
         private const val THUMB_MAX_WIDTH = 480
         private const val THUMB_MAX_HEIGHT = 270
+        private const val MAX_RETRIES = 3
+        private val RETRY_BACKOFF_MS = longArrayOf(180L, 480L)
     }
 }

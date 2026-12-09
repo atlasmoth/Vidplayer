@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 enum class MediaSourceType {
     LOCAL_FOLDER,
     EXTERNAL_STORAGE,
+    FILESYSTEM_FOLDER,
     VIDS_SERVER,
 }
 

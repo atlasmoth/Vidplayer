@@ -61,6 +61,9 @@ interface VideoDao {
     @Query("UPDATE videos SET durationMs = :durationMs WHERE id = :id")
     suspend fun updateDuration(id: String, durationMs: Long)
 
+    @Query("UPDATE videos SET lastViewedAtMs = :viewedAtMs WHERE id = :id")
+    suspend fun updateLastViewed(id: String, viewedAtMs: Long)
+
     @Query("DELETE FROM videos WHERE sourceId = :sourceId")
     suspend fun deleteBySource(sourceId: String)
 

@@ -1,6 +1,7 @@
 package ebuka.vidplayer.core.data.di
 
 import androidx.room.Room
+import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.local.db.VidplayerDatabase
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.network.VidsApiClient
@@ -58,7 +59,10 @@ val dataModule = module {
             androidContext(),
             VidplayerDatabase::class.java,
             "vidplayer.db",
-        ).fallbackToDestructiveMigration(dropAllTables = true).build()
+        )
+            .addMigrations(VidplayerDatabase.MIGRATION_1_2)
+            .fallbackToDestructiveMigration(dropAllTables = true)
+            .build()
     }
 
     single { get<VidplayerDatabase>().mediaSourceDao() }
@@ -67,6 +71,7 @@ val dataModule = module {
 
     single { PreferencesRepository(androidContext()) }
     single { SafVideoScanner(androidContext()) }
+    single { FilesystemVideoScanner(androidContext()) }
     single { VidsApiClient(get()) }
     single { ThumbnailGenerator(androidContext()) }
     single { WorkScheduler(androidContext()) }
@@ -78,6 +83,7 @@ val dataModule = module {
             videoDao = get(),
             progressDao = get(),
             safScanner = get(),
+            filesystemScanner = get(),
             vidsApiClient = get(),
             thumbnailGenerator = get(),
             workScheduler = get(),

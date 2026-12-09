@@ -3,6 +3,7 @@ package ebuka.vidplayer.core.data.repository
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.local.db.MediaSourceDao
 import ebuka.vidplayer.core.data.local.db.PlaybackProgressDao
 import ebuka.vidplayer.core.data.local.db.PlaybackProgressEntity
@@ -41,6 +42,7 @@ class LibraryRepository(
     private val videoDao: VideoDao,
     private val progressDao: PlaybackProgressDao,
     private val safScanner: SafVideoScanner,
+    private val filesystemScanner: FilesystemVideoScanner,
     private val vidsApiClient: VidsApiClient,
     private val thumbnailGenerator: ThumbnailGenerator,
     private val workScheduler: WorkScheduler,
@@ -116,6 +118,36 @@ class LibraryRepository(
         progressDao.delete(videoId)
     }
 
+    suspend fun markVideoViewed(videoId: String) {
+        videoDao.updateLastViewed(videoId, System.currentTimeMillis())
+    }
+
+    suspend fun addFilesystemFolder(
+        path: String,
+        displayName: String? = null,
+        includeSubfolders: Boolean = true,
+    ): Result<MediaSource> = withContext(Dispatchers.IO) {
+        runCatching {
+            val normalized = path.trimEnd('/').ifEmpty { "/" }
+            val name = displayName?.trim().takeIf { !it.isNullOrEmpty() }
+                ?: normalized.substringAfterLast('/').ifBlank { "Storage" }
+            val source = MediaSource(
+                id = SafVideoScanner.stableSourceId("fs://$normalized"),
+                name = name,
+                uri = normalized,
+                type = MediaSourceType.FILESYSTEM_FOLDER,
+                includeSubfolders = includeSubfolders,
+                isAvailable = true,
+                videoCount = 0,
+                lastSyncedAtMs = System.currentTimeMillis(),
+            )
+            sourceDao.upsert(source.toEntity())
+            preferencesRepository.setActiveSourceId(source.id)
+            syncSource(source.id).getOrThrow()
+            sourceDao.getById(source.id)?.toDomain() ?: source
+        }
+    }
+
     suspend fun addSafFolder(
         treeUri: Uri,
         includeSubfolders: Boolean = true,
@@ -173,7 +205,7 @@ class LibraryRepository(
 
     suspend fun removeSource(sourceId: String) = withContext(Dispatchers.IO) {
         val existing = sourceDao.getById(sourceId)?.toDomain()
-        if (existing != null && existing.type != MediaSourceType.VIDS_SERVER) {
+        if (existing != null && (existing.type == MediaSourceType.LOCAL_FOLDER || existing.type == MediaSourceType.EXTERNAL_STORAGE)) {
             runCatching {
                 context.contentResolver.releasePersistableUriPermission(
                     Uri.parse(existing.uri),
@@ -192,6 +224,7 @@ class LibraryRepository(
         try {
             val scanned = when (source.type) {
                 MediaSourceType.LOCAL_FOLDER, MediaSourceType.EXTERNAL_STORAGE -> safScanner.scan(source)
+                MediaSourceType.FILESYSTEM_FOLDER -> filesystemScanner.scan(source)
                 MediaSourceType.VIDS_SERVER -> vidsApiClient.fetchAllVideos(source)
             }
 
@@ -203,9 +236,13 @@ class LibraryRepository(
                     item.copy(
                         thumbnailPath = item.thumbnailPath ?: prev.thumbnailPath ?: diskThumb,
                         durationMs = if (item.durationMs > 0L) item.durationMs else prev.durationMs,
+                        lastViewedAtMs = prev.lastViewedAtMs,
                     )
                 } else {
-                    item.copy(thumbnailPath = item.thumbnailPath ?: diskThumb)
+                    item.copy(
+                        thumbnailPath = item.thumbnailPath ?: diskThumb,
+                        lastViewedAtMs = prev?.lastViewedAtMs ?: 0L,
+                    )
                 }
             }
 
@@ -314,8 +351,21 @@ class LibraryRepository(
         field: SortField,
         direction: SortDirection,
     ): List<VideoItem> {
+        if (field == SortField.LAST_VIEWED) {
+            val watched = items.filter { it.lastViewedAtMs > 0L }
+            val unwatched = items.filter { it.lastViewedAtMs <= 0L }
+            val sortedWatched = if (direction == SortDirection.DESC) {
+                watched.sortedByDescending { it.lastViewedAtMs }
+            } else {
+                watched.sortedBy { it.lastViewedAtMs }
+            }
+            val sortedUnwatched = unwatched.sortedByDescending { it.createdAtMs }
+            return sortedWatched + sortedUnwatched
+        }
+
         val baseComparator: Comparator<VideoItem> = when (field) {
             SortField.CREATED_AT -> compareBy<VideoItem> { it.createdAtMs }.thenBy { it.title.lowercase() }
+            SortField.LAST_VIEWED -> compareBy<VideoItem> { it.lastViewedAtMs }
             SortField.MODIFIED_AT -> compareBy<VideoItem> { it.modifiedAtMs }.thenBy { it.title.lowercase() }
             SortField.NAME -> compareBy { it.title.lowercase() }
             SortField.SIZE -> compareBy<VideoItem> { it.sizeBytes }.thenBy { it.title.lowercase() }

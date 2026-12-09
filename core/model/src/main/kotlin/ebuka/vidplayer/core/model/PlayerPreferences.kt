@@ -3,6 +3,15 @@ package ebuka.vidplayer.core.model
 import kotlinx.serialization.Serializable
 
 @Serializable
+enum class PlayerDisplayMode(val label: String) {
+    THEATER("Theater"),
+    FULLSCREEN("Fullscreen");
+
+    fun toggled(): PlayerDisplayMode =
+        if (this == THEATER) FULLSCREEN else THEATER
+}
+
+@Serializable
 enum class ResizeMode(val label: String) {
     FIT("Fit"),
     FILL("Fill"),
@@ -16,7 +25,8 @@ data class PlayerPreferences(
     val activeSourceId: String? = null,
     val sortField: SortField = SortField.CREATED_AT,
     val sortDirection: SortDirection = SortDirection.DESC,
-    val theaterMode: Boolean = false,
+    val displayMode: PlayerDisplayMode = PlayerDisplayMode.THEATER,
+    val liveNotificationsEnabled: Boolean = true,
     val volume: Float = 1f,
     val muted: Boolean = false,
     val playbackSpeed: Float = 1f,
