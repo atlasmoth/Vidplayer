@@ -34,8 +34,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -49,10 +51,14 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Security
+import androidx.compose.material.icons.rounded.Storage
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.fragment.app.FragmentActivity
 import androidx.compose.material3.AlertDialog
@@ -101,10 +107,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ebuka.vidplayer.core.data.fs.StorageDirectory
 import ebuka.vidplayer.core.designsystem.adaptive.FormFactor
 import ebuka.vidplayer.core.designsystem.adaptive.rememberAdaptiveMetrics
+import ebuka.vidplayer.core.model.DuplicateVideoGroup
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
 import ebuka.vidplayer.core.model.PlayerDisplayMode
+import ebuka.vidplayer.core.model.StorageAnalysisReport
 import ebuka.vidplayer.core.model.VideoFormats
+import ebuka.vidplayer.core.model.VideoItem
 import org.koin.androidx.compose.koinViewModel
 import java.io.File
 
@@ -124,9 +133,22 @@ fun SourcesScreen(
     var showSmbDialog by rememberSaveable { mutableStateOf(false) }
     var showWebDavDialog by rememberSaveable { mutableStateOf(false) }
     var showFolderBrowserDialog by rememberSaveable { mutableStateOf(false) }
+    var showStorageSheet by rememberSaveable { mutableStateOf(false) }
     var pendingAddDownloads by rememberSaveable { mutableStateOf(false) }
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null) viewModel.exportBackup(uri)
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) viewModel.importBackup(uri)
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocumentTree(),
@@ -327,6 +349,17 @@ fun SourcesScreen(
                             )
                         }
                         item {
+                            StorageAndBackupCard(
+                                isAnalyzing = state.isAnalyzingStorage,
+                                onAnalyzeStorage = {
+                                    viewModel.analyzeStorage()
+                                    showStorageSheet = true
+                                },
+                                onExportBackup = { exportBackupLauncher.launch("vidplayer-backup.json") },
+                                onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                            )
+                        }
+                        item {
                             PreferencesSection(
                                 state = state,
                                 onSelectDisplayMode = viewModel::setDisplayMode,
@@ -411,6 +444,17 @@ fun SourcesScreen(
                         )
                     }
                     item {
+                        StorageAndBackupCard(
+                            isAnalyzing = state.isAnalyzingStorage,
+                            onAnalyzeStorage = {
+                                viewModel.analyzeStorage()
+                                showStorageSheet = true
+                            },
+                            onExportBackup = { exportBackupLauncher.launch("vidplayer-backup.json") },
+                            onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
+                        )
+                    }
+                    item {
                         PreferencesSection(
                             state = state,
                             onSelectDisplayMode = viewModel::setDisplayMode,
@@ -464,6 +508,18 @@ fun SourcesScreen(
                 viewModel.onAddWebDavServer(url, name, user, pass)
                 showWebDavDialog = false
             },
+        )
+    }
+
+    if (showStorageSheet) {
+        StorageAnalyzerSheet(
+            report = state.storageReport,
+            isAnalyzing = state.isAnalyzingStorage,
+            onRescan = viewModel::analyzeStorage,
+            onDeleteDuplicates = viewModel::deleteDuplicateCopies,
+            onDeleteVideo = viewModel::deleteAnalyzedVideo,
+            onCleanBroken = viewModel::cleanBrokenEntries,
+            onDismiss = { showStorageSheet = false },
         )
     }
 
@@ -1448,6 +1504,285 @@ private fun WebDavServerDialog(
             TextButton(onClick = onDismiss, enabled = !isConnecting) { Text("Cancel") }
         },
     )
+}
+
+@Composable
+private fun StorageAndBackupCard(
+    isAnalyzing: Boolean,
+    onAnalyzeStorage: () -> Unit,
+    onExportBackup: () -> Unit,
+    onImportBackup: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = "STORAGE & BACKUP",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            FilledTonalButton(
+                onClick = onAnalyzeStorage,
+                modifier = Modifier.fillMaxWidth(),
+                shape = CircleShape,
+            ) {
+                if (isAnalyzing) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Icon(Icons.Rounded.Storage, contentDescription = null, modifier = Modifier.size(18.dp))
+                }
+                Spacer(Modifier.width(8.dp))
+                Text("Analyze duplicates & storage")
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onExportBackup,
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Export JSON")
+                }
+                OutlinedButton(
+                    onClick = onImportBackup,
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import JSON")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun StorageAnalyzerSheet(
+    report: StorageAnalysisReport?,
+    isAnalyzing: Boolean,
+    onRescan: () -> Unit,
+    onDeleteDuplicates: (DuplicateVideoGroup) -> Unit,
+    onDeleteVideo: (VideoItem) -> Unit,
+    onCleanBroken: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        sheetMaxWidth = 580.dp,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 600.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text("Storage & Duplicate Analyzer", style = MaterialTheme.typography.headlineSmall)
+                    IconButton(onClick = onRescan) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Rescan")
+                    }
+                }
+            }
+
+            if (isAnalyzing || report == null) {
+                item {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                        Text("Scanning catalog for duplicates & space hogs…")
+                    }
+                }
+            } else {
+                item {
+                    Surface(
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text("${report.totalVideos} videos", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    VideoFormats.formatBytes(report.totalBytes),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text(
+                                    "${report.duplicateGroups.size} duplicate set(s)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                )
+                                Text(
+                                    "Reclaimable: ${VideoFormats.formatBytes(report.totalReclaimableBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (report.brokenVideos.isNotEmpty()) {
+                    item {
+                        Surface(
+                            shape = MaterialTheme.shapes.large,
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    "${report.brokenVideos.size} missing or 0-byte file(s)",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                FilledTonalButton(onClick = onCleanBroken, shape = CircleShape) {
+                                    Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Clean")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (report.duplicateGroups.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "DUPLICATE GROUPS (${report.duplicateGroups.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    items(report.duplicateGroups, key = { "dup_${it.groupKey}" }) { group ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = group.videos.first().title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            text = "${group.videos.size} copies · Save ${VideoFormats.formatBytes(group.reclaimableBytes)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
+                                    FilledTonalButton(
+                                        onClick = { onDeleteDuplicates(group) },
+                                        shape = CircleShape,
+                                    ) {
+                                        Text("Keep 1")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (report.largestVideos.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "LARGEST FILES",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    items(report.largestVideos, key = { "big_${it.id}" }) { video ->
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = video.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        text = "${VideoFormats.formatBytes(video.sizeBytes)} · ${VideoFormats.formatDurationMs(video.durationMs)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteVideo(video) }) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete video",
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {

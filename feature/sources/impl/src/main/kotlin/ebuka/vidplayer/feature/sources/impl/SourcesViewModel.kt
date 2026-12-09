@@ -3,18 +3,23 @@ package ebuka.vidplayer.feature.sources.impl
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ebuka.vidplayer.core.data.backup.BackupManager
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.fs.StorageDirectory
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.network.WifiTransferServer
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.security.BiometricVaultManager
+import ebuka.vidplayer.core.data.storage.StorageAnalyzer
 import ebuka.vidplayer.core.data.work.WorkScheduler
+import ebuka.vidplayer.core.model.DuplicateVideoGroup
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.NetworkCredentials
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
+import ebuka.vidplayer.core.model.StorageAnalysisReport
 import ebuka.vidplayer.core.model.VideoFormats
+import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.WifiTransferState
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.NetworkCredentialStore
@@ -40,6 +45,8 @@ data class SourcesUiState(
     val hasNotificationPermission: Boolean = false,
     val canPostPromotedLiveUpdates: Boolean = false,
     val quickDirectories: List<StorageDirectory> = emptyList(),
+    val storageReport: StorageAnalysisReport? = null,
+    val isAnalyzingStorage: Boolean = false,
     val snackbarMessage: String? = null,
 )
 
@@ -53,6 +60,8 @@ private data class SourcesLocalState(
     val hasNotificationPermission: Boolean = false,
     val canPostPromotedLiveUpdates: Boolean = false,
     val quickDirectories: List<StorageDirectory> = emptyList(),
+    val storageReport: StorageAnalysisReport? = null,
+    val isAnalyzingStorage: Boolean = false,
     val snackbarMessage: String? = null,
 )
 
@@ -64,6 +73,8 @@ class SourcesViewModel(
     private val workScheduler: WorkScheduler,
     private val wifiTransferServer: WifiTransferServer,
     private val credentialStore: NetworkCredentialStore,
+    private val storageAnalyzer: StorageAnalyzer,
+    private val backupManager: BackupManager,
     val vaultManager: BiometricVaultManager,
 ) : ViewModel() {
 
@@ -88,6 +99,8 @@ class SourcesViewModel(
             hasNotificationPermission = local.hasNotificationPermission,
             canPostPromotedLiveUpdates = local.canPostPromotedLiveUpdates,
             quickDirectories = local.quickDirectories,
+            storageReport = local.storageReport,
+            isAnalyzingStorage = local.isAnalyzingStorage,
             snackbarMessage = local.snackbarMessage,
         )
     }.stateIn(
@@ -381,6 +394,77 @@ class SourcesViewModel(
     fun setPreferredSubtitleLang(lang: String) {
         val currentAudio = uiState.value.preferences.preferredAudioLang
         viewModelScope.launch { preferencesRepository.setPreferredLanguages(currentAudio, lang) }
+    }
+
+    fun analyzeStorage() {
+        viewModelScope.launch {
+            localState.update { it.copy(isAnalyzingStorage = true) }
+            val report = storageAnalyzer.analyze()
+            localState.update { it.copy(storageReport = report, isAnalyzingStorage = false) }
+        }
+    }
+
+    fun deleteDuplicateCopies(group: DuplicateVideoGroup) {
+        viewModelScope.launch {
+            val extras = group.videos.drop(1)
+            var deletedCount = 0
+            for (video in extras) {
+                if (libraryRepository.deleteVideo(video).isSuccess) deletedCount++
+            }
+            val updated = storageAnalyzer.analyze()
+            localState.update {
+                it.copy(
+                    storageReport = updated,
+                    snackbarMessage = "Deleted $deletedCount duplicate file(s)",
+                )
+            }
+        }
+    }
+
+    fun deleteAnalyzedVideo(video: VideoItem) {
+        viewModelScope.launch {
+            libraryRepository.deleteVideo(video)
+            val updated = storageAnalyzer.analyze()
+            localState.update {
+                it.copy(
+                    storageReport = updated,
+                    snackbarMessage = "Deleted \"${video.title}\"",
+                )
+            }
+        }
+    }
+
+    fun cleanBrokenEntries() {
+        val broken = localState.value.storageReport?.brokenVideos.orEmpty()
+        if (broken.isEmpty()) return
+        viewModelScope.launch {
+            broken.forEach { libraryRepository.removeBrokenVideoEntry(it.id) }
+            val updated = storageAnalyzer.analyze()
+            localState.update {
+                it.copy(
+                    storageReport = updated,
+                    snackbarMessage = "Removed ${broken.size} broken library entry(s)",
+                )
+            }
+        }
+    }
+
+    fun exportBackup(destUri: Uri) {
+        viewModelScope.launch {
+            backupManager.exportBackup(destUri).fold(
+                onSuccess = { msg -> localState.update { it.copy(snackbarMessage = msg) } },
+                onFailure = { err -> localState.update { it.copy(snackbarMessage = err.message ?: "Export failed") } },
+            )
+        }
+    }
+
+    fun importBackup(srcUri: Uri) {
+        viewModelScope.launch {
+            backupManager.importBackup(srcUri).fold(
+                onSuccess = { msg -> localState.update { it.copy(snackbarMessage = msg) } },
+                onFailure = { err -> localState.update { it.copy(snackbarMessage = err.message ?: "Import failed") } },
+            )
+        }
     }
 
     fun consumeSnackbar() {
