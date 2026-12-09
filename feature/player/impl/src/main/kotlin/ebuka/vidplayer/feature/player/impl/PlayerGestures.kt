@@ -2,7 +2,10 @@ package ebuka.vidplayer.feature.player.impl
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import kotlin.math.abs
@@ -21,6 +24,9 @@ private enum class DragMode {
     HORIZONTAL_SCRUB,
     LEFT_BRIGHTNESS,
     RIGHT_VOLUME,
+    LONG_PRESS_SPEED,
+    PINCH_ZOOM,
+    ZOOM_PAN,
 }
 
 fun Modifier.playerGestureSurface(
@@ -30,6 +36,7 @@ fun Modifier.playerGestureSurface(
     isPlayingProvider: () -> Boolean,
     brightnessProvider: () -> Float,
     volumeProvider: () -> Float,
+    isZoomedProvider: () -> Boolean = { false },
     onSingleTap: () -> Unit,
     onDoubleTapLeft: () -> Unit,
     onDoubleTapCenter: () -> Unit,
@@ -40,11 +47,15 @@ fun Modifier.playerGestureSurface(
     onBrightnessChange: (fraction: Float) -> Unit,
     onVolumeChange: (fraction: Float) -> Unit,
     onVerticalDragEnd: () -> Unit,
+    onLongPressSpeedStart: () -> Unit = {},
+    onLongPressSpeedEnd: () -> Unit = {},
+    onZoomPan: (zoomDelta: Float, panX: Float, panY: Float) -> Unit = { _, _, _ -> },
 ): Modifier = pointerInput(enabled) {
     if (!enabled) return@pointerInput
 
     val slop = viewConfiguration.touchSlop
     val doubleTapTimeoutMs = 280L
+    val longPressHoldMs = 420L
     var lastTapTimeMs = 0L
     var lastTapX = 0f
 
@@ -65,16 +76,62 @@ fun Modifier.playerGestureSurface(
         var startVolume = 0.5f
 
         while (true) {
-            val event = awaitPointerEvent()
-            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+            val event = if (mode == DragMode.NONE) {
+                val remainingMs = (longPressHoldMs - (System.currentTimeMillis() - downTimeMs)).coerceAtLeast(1L)
+                withTimeoutOrNull(remainingMs) { awaitPointerEvent() }
+            } else {
+                awaitPointerEvent()
+            }
+
+            if (event == null) {
+                if (mode == DragMode.NONE && hypot(totalDx, totalDy) <= slop) {
+                    mode = DragMode.LONG_PRESS_SPEED
+                    onLongPressSpeedStart()
+                }
+                continue
+            }
+
+            val pressedChanges = event.changes.filter { it.pressed }
+
+            if (pressedChanges.size >= 2) {
+                if (mode == DragMode.LONG_PRESS_SPEED) {
+                    onLongPressSpeedEnd()
+                } else if (mode == DragMode.HORIZONTAL_SCRUB) {
+                    onScrubEnd(wasPlayingBeforeScrub)
+                } else if (mode == DragMode.LEFT_BRIGHTNESS || mode == DragMode.RIGHT_VOLUME) {
+                    onVerticalDragEnd()
+                }
+                mode = DragMode.PINCH_ZOOM
+                val zoomDelta = event.calculateZoom()
+                val panDelta = event.calculatePan()
+                if (zoomDelta != 1f || panDelta != Offset.Zero) {
+                    onZoomPan(zoomDelta, panDelta.x, panDelta.y)
+                }
+                event.changes.forEach { it.consume() }
+                continue
+            }
+
+            if (mode == DragMode.PINCH_ZOOM) {
+                event.changes.forEach { it.consume() }
+                if (pressedChanges.isEmpty()) break
+                continue
+            }
+
+            val change = event.changes.firstOrNull { it.id == down.id } ?: run {
+                if (mode == DragMode.LONG_PRESS_SPEED) onLongPressSpeedEnd()
+                break
+            }
+
             if (!change.pressed) {
                 when (mode) {
                     DragMode.HORIZONTAL_SCRUB -> onScrubEnd(wasPlayingBeforeScrub)
                     DragMode.LEFT_BRIGHTNESS, DragMode.RIGHT_VOLUME -> onVerticalDragEnd()
+                    DragMode.LONG_PRESS_SPEED -> onLongPressSpeedEnd()
+                    DragMode.ZOOM_PAN, DragMode.PINCH_ZOOM -> Unit
                     DragMode.NONE -> {
                         val moved = hypot(totalDx, totalDy)
                         val elapsed = System.currentTimeMillis() - downTimeMs
-                        if (moved <= slop && elapsed <= 450L) {
+                        if (moved <= slop && elapsed <= longPressHoldMs) {
                             val now = System.currentTimeMillis()
                             val isDoubleTap = (now - lastTapTimeMs) <= doubleTapTimeoutMs &&
                                 abs(startX - lastTapX) <= width * 0.25f
@@ -98,12 +155,19 @@ fun Modifier.playerGestureSurface(
                 break
             }
 
+            if (mode == DragMode.LONG_PRESS_SPEED) {
+                change.consume()
+                continue
+            }
+
             val delta = change.positionChange()
             totalDx += delta.x
             totalDy += delta.y
 
             if (mode == DragMode.NONE && (abs(totalDx) > slop || abs(totalDy) > slop)) {
-                if (abs(totalDx) >= abs(totalDy)) {
+                if (isZoomedProvider()) {
+                    mode = DragMode.ZOOM_PAN
+                } else if (abs(totalDx) >= abs(totalDy)) {
                     val duration = durationMsProvider()
                     if (duration > 0L) {
                         mode = DragMode.HORIZONTAL_SCRUB
@@ -141,7 +205,11 @@ fun Modifier.playerGestureSurface(
                     val deltaFraction = -totalDy / (height * 0.65f)
                     onVolumeChange((startVolume + deltaFraction).coerceIn(0f, 1f))
                 }
-                DragMode.NONE -> Unit
+                DragMode.ZOOM_PAN -> {
+                    change.consume()
+                    onZoomPan(1f, delta.x, delta.y)
+                }
+                DragMode.NONE, DragMode.LONG_PRESS_SPEED, DragMode.PINCH_ZOOM -> Unit
             }
         }
     }
