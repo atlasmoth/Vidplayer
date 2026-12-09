@@ -33,6 +33,11 @@ class PreferencesRepository(private val context: Context) {
             displayMode = prefs[KEY_DISPLAY_MODE]?.let { runCatching { PlayerDisplayMode.valueOf(it) }.getOrNull() }
                 ?: PlayerDisplayMode.THEATER,
             liveNotificationsEnabled = prefs[KEY_LIVE_NOTIFICATIONS] ?: true,
+            backgroundAudioEnabled = prefs[KEY_BACKGROUND_AUDIO] ?: false,
+            audioBoostPercent = (prefs[KEY_AUDIO_BOOST] ?: 100).coerceIn(100, 200),
+            subtitleFontScale = (prefs[KEY_SUB_FONT_SCALE] ?: 1f).coerceIn(0.65f, 2f),
+            subtitleBgOpacity = (prefs[KEY_SUB_BG_OPACITY] ?: 0.72f).coerceIn(0f, 1f),
+            subtitleBottomMarginDp = (prefs[KEY_SUB_BOTTOM_MARGIN] ?: 28).coerceIn(8, 120),
             volume = (prefs[KEY_VOLUME] ?: 1f).coerceIn(0f, 1f),
             muted = prefs[KEY_MUTED] ?: false,
             playbackSpeed = (prefs[KEY_PLAYBACK_SPEED] ?: 1f).coerceIn(0.25f, 3f),
@@ -65,6 +70,22 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLiveNotificationsEnabled(enabled: Boolean) {
         context.preferencesDataStore.edit { it[KEY_LIVE_NOTIFICATIONS] = enabled }
+    }
+
+    suspend fun setBackgroundAudioEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_BACKGROUND_AUDIO] = enabled }
+    }
+
+    suspend fun setAudioBoostPercent(percent: Int) {
+        context.preferencesDataStore.edit { it[KEY_AUDIO_BOOST] = percent.coerceIn(100, 200) }
+    }
+
+    suspend fun setSubtitleStyle(fontScale: Float, bgOpacity: Float, bottomMarginDp: Int) {
+        context.preferencesDataStore.edit {
+            it[KEY_SUB_FONT_SCALE] = fontScale.coerceIn(0.65f, 2f)
+            it[KEY_SUB_BG_OPACITY] = bgOpacity.coerceIn(0f, 1f)
+            it[KEY_SUB_BOTTOM_MARGIN] = bottomMarginDp.coerceIn(8, 120)
+        }
     }
 
     suspend fun setVolume(volume: Float, muted: Boolean) {
@@ -100,6 +121,11 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_SORT_DIRECTION = stringPreferencesKey("sort_direction")
         private val KEY_DISPLAY_MODE = stringPreferencesKey("display_mode")
         private val KEY_LIVE_NOTIFICATIONS = booleanPreferencesKey("live_notifications")
+        private val KEY_BACKGROUND_AUDIO = booleanPreferencesKey("background_audio")
+        private val KEY_AUDIO_BOOST = intPreferencesKey("audio_boost_percent")
+        private val KEY_SUB_FONT_SCALE = floatPreferencesKey("subtitle_font_scale")
+        private val KEY_SUB_BG_OPACITY = floatPreferencesKey("subtitle_bg_opacity")
+        private val KEY_SUB_BOTTOM_MARGIN = intPreferencesKey("subtitle_bottom_margin_dp")
         private val KEY_VOLUME = floatPreferencesKey("volume")
         private val KEY_MUTED = booleanPreferencesKey("muted")
         private val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")

@@ -15,6 +15,10 @@ dependencies {
     api(libs.androidx.media3.exoplayer)
     api(libs.androidx.media3.common)
     api(libs.androidx.media3.session)
+    api(libs.androidx.media3.cast)
+    api(libs.androidx.mediarouter)
+    implementation(libs.androidx.media3.transformer)
+    implementation(libs.androidx.media3.effect)
     implementation(libs.androidx.media3.datasource.okhttp)
 
     implementation(platform(libs.koin.bom))
