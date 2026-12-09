@@ -20,3 +20,8 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+-dontwarn com.hierynomus.**
+-dontwarn net.engio.**
+-dontwarn javax.naming.**
+-dontwarn javax.security.**
+-dontwarn java.lang.management.**
