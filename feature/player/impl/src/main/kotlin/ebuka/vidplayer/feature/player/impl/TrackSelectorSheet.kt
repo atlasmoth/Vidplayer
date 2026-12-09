@@ -23,19 +23,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Subtitles
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -54,25 +60,32 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.text.Cue
 import ebuka.vidplayer.core.model.AudioTrackOption
+import ebuka.vidplayer.core.model.SubtitleStyleConfig
 import ebuka.vidplayer.core.model.SubtitleTrackOption
+import kotlin.math.roundToInt
 
 @Composable
 fun SubtitleOverlay(
     cues: List<Cue>,
     controlsVisible: Boolean,
     isInPip: Boolean,
+    styleConfig: SubtitleStyleConfig = SubtitleStyleConfig(),
     modifier: Modifier = Modifier,
 ) {
     if (cues.isEmpty()) return
 
+    val baseMargin = styleConfig.bottomMarginDp.coerceIn(8, 96)
     val bottomPadding by animateDpAsState(
         targetValue = when {
             isInPip -> 8.dp
-            controlsVisible -> 118.dp
-            else -> 28.dp
+            controlsVisible -> maxOf(118, baseMargin + 90).dp
+            else -> baseMargin.dp
         },
         label = "subtitleBottomPadding",
     )
+
+    val fontSizeSp = if (isInPip) 11f else (18f * styleConfig.fontScale.coerceIn(0.75f, 1.8f))
+    val bgAlpha = styleConfig.backgroundOpacity.coerceIn(0f, 1f)
 
     Column(
         modifier = modifier
@@ -97,9 +110,9 @@ fun SubtitleOverlay(
             } else if (!text.isNullOrEmpty()) {
                 Box(
                     modifier = Modifier
-                        .widthIn(max = 760.dp)
+                        .widthIn(max = 780.dp)
                         .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xBA05080C))
+                        .background(Color(0xFF05080C).copy(alpha = bgAlpha))
                         .padding(
                             horizontal = if (isInPip) 8.dp else 14.dp,
                             vertical = if (isInPip) 3.dp else 6.dp,
@@ -110,8 +123,8 @@ fun SubtitleOverlay(
                         color = Color.White,
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.titleMedium.copy(
-                            fontSize = if (isInPip) 11.sp else 18.sp,
-                            lineHeight = if (isInPip) 14.sp else 24.sp,
+                            fontSize = fontSizeSp.sp,
+                            lineHeight = (fontSizeSp * 1.33f).sp,
                             fontWeight = FontWeight.Medium,
                             shadow = Shadow(
                                 color = Color.Black,
@@ -132,9 +145,15 @@ fun TrackSelectorSheet(
     audioTracks: List<AudioTrackOption>,
     subtitleTracks: List<SubtitleTrackOption>,
     subtitlesDisabled: Boolean,
+    subtitleStyle: SubtitleStyleConfig,
     onSelectAudio: (groupIndex: Int, trackIndex: Int) -> Unit,
     onSelectSubtitle: (groupIndex: Int?, trackIndex: Int?) -> Unit,
     onPickExternalSubtitle: () -> Unit,
+    onSubtitleFontScaleChange: (Float) -> Unit,
+    onSubtitleBgOpacityChange: (Float) -> Unit,
+    onSubtitleBottomMarginChange: (Int) -> Unit,
+    onAdjustSubtitleDelay: (Long) -> Unit,
+    onResetSubtitleDelay: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -149,7 +168,7 @@ fun TrackSelectorSheet(
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 540.dp),
+                .heightIn(max = 580.dp),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -245,6 +264,120 @@ fun TrackSelectorSheet(
                         onDismiss()
                     },
                 )
+            }
+
+            item(key = "subtitle_style") {
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(8.dp))
+                SectionHeader(
+                    icon = Icons.Rounded.TextFields,
+                    title = "SUBTITLE STYLE & SYNC",
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Font size", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${(subtitleStyle.fontScale * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = subtitleStyle.fontScale,
+                            onValueChange = onSubtitleFontScaleChange,
+                            valueRange = 0.75f..1.8f,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Background opacity", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${(subtitleStyle.backgroundOpacity * 100).roundToInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = subtitleStyle.backgroundOpacity,
+                            onValueChange = onSubtitleBgOpacityChange,
+                            valueRange = 0f..1f,
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text("Vertical height", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                text = "${subtitleStyle.bottomMarginDp} dp",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                        Slider(
+                            value = subtitleStyle.bottomMarginDp.toFloat(),
+                            onValueChange = { onSubtitleBottomMarginChange(it.roundToInt()) },
+                            valueRange = 8f..96f,
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column {
+                                Text("Subtitle delay", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "+${subtitleStyle.delayMs} ms",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                FilledTonalIconButton(
+                                    onClick = { onAdjustSubtitleDelay(-100L) },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Remove, contentDescription = "-100ms")
+                                }
+                                TextButton(onClick = onResetSubtitleDelay) {
+                                    Text("Reset")
+                                }
+                                FilledTonalIconButton(
+                                    onClick = { onAdjustSubtitleDelay(100L) },
+                                    modifier = Modifier.size(36.dp),
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = "+100ms")
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
