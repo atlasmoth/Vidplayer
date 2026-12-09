@@ -27,28 +27,38 @@ import ebuka.vidplayer.core.model.AudioTrackOption
 import ebuka.vidplayer.core.model.CastDeviceOption
 import ebuka.vidplayer.core.model.ChapterMarker
 import ebuka.vidplayer.core.model.ClipExportState
+import ebuka.vidplayer.core.model.EqualizerBandState
+import ebuka.vidplayer.core.model.EqualizerPreset
+import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
+import ebuka.vidplayer.core.model.RemoteSubtitleResult
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.SleepTimerMode
 import ebuka.vidplayer.core.model.SubtitleStyleConfig
 import ebuka.vidplayer.core.model.SubtitleTrackOption
+import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.player.AmbientGlowPalette
+import ebuka.vidplayer.core.player.AmbientGlowSampler
 import ebuka.vidplayer.core.player.AudioEnhancerController
 import ebuka.vidplayer.core.player.CastController
 import ebuka.vidplayer.core.player.ChapterExtractor
 import ebuka.vidplayer.core.player.DelayAudioProcessor
+import ebuka.vidplayer.core.player.EqualizerController
 import ebuka.vidplayer.core.player.FrameCaptureHelper
 import ebuka.vidplayer.core.player.LivePlaybackCommand
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
 import ebuka.vidplayer.core.player.SeekPreviewExtractor
+import ebuka.vidplayer.core.player.SubtitleSearchService
 import ebuka.vidplayer.core.player.VideoClipExporter
 import ebuka.vidplayer.core.player.VidplayerMediaFactory
 import ebuka.vidplayer.feature.player.api.PlayerKey
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -72,6 +82,7 @@ import kotlin.math.roundToLong
 
 data class PlayerUiState(
     val activeVideo: VideoItem? = null,
+    val isLockedSource: Boolean = false,
     val isLoading: Boolean = true,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -99,6 +110,14 @@ data class PlayerUiState(
     val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
     val audioBoostPercent: Int = 100,
     val audioOffsetMs: Long = 0L,
+    val eqPreset: EqualizerPreset = EqualizerPreset.OFF,
+    val eqBands: List<EqualizerBandState> = emptyList(),
+    val pictureConfig: PictureFilterConfig = PictureFilterConfig(),
+    val ambientGlow: AmbientGlowPalette = AmbientGlowPalette(),
+    val bookmarks: List<VideoBookmark> = emptyList(),
+    val onlineSubtitles: List<RemoteSubtitleResult> = emptyList(),
+    val isSearchingSubtitles: Boolean = false,
+    val subtitleSearchError: String? = null,
     val chapters: List<ChapterMarker> = emptyList(),
     val abLoop: AbLoopState = AbLoopState(),
     val sleepTimerMode: SleepTimerMode = SleepTimerMode.OFF,
@@ -118,6 +137,7 @@ data class PlayerUiState(
 
 private data class PlaybackSnapshot(
     val activeVideo: VideoItem? = null,
+    val isLockedSource: Boolean = false,
     val isLoading: Boolean = true,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -142,6 +162,9 @@ private data class PlaybackSnapshot(
     val sleepTimerRemainingMs: Long? = null,
     val seekPreviewPositionMs: Long = 0L,
     val statusBannerMessage: String? = null,
+    val onlineSubtitles: List<RemoteSubtitleResult> = emptyList(),
+    val isSearchingSubtitles: Boolean = false,
+    val subtitleSearchError: String? = null,
 )
 
 private data class CastUiSnapshot(
@@ -163,7 +186,10 @@ class PlayerViewModel(
     private val frameCaptureHelper: FrameCaptureHelper,
     private val chapterExtractor: ChapterExtractor,
     private val audioEnhancer: AudioEnhancerController,
+    private val equalizerController: EqualizerController,
     private val delayAudioProcessor: DelayAudioProcessor,
+    private val ambientGlowSampler: AmbientGlowSampler,
+    private val subtitleSearchService: SubtitleSearchService,
     private val clipExporter: VideoClipExporter,
     private val castController: CastController,
 ) : ViewModel() {
@@ -225,14 +251,37 @@ class PlayerViewModel(
         CastUiSnapshot(devices, isCasting, connectedName, message)
     }
 
+    private val activeVideoIdFlow = MutableStateFlow<String?>(null)
+
+    private val bookmarksFlow = activeVideoIdFlow.flatMapLatest { id ->
+        if (id == null) flowOf(emptyList()) else libraryRepository.observeBookmarks(id)
+    }
+
+    private val extraEffectsFlow = combine(
+        equalizerController.bands,
+        ambientGlowSampler.palette,
+        bookmarksFlow,
+    ) { eqBands, glow, bookmarks ->
+        Triple(eqBands, glow, bookmarks)
+    }
+
     private val secondaryFlows = combine(
         libraryRepository.observeProgressMap(),
         previewController.state,
         clipExporter.state,
         castUiState,
-        seekPreviewExtractor.previewBitmap,
-    ) { progressMap, preview, exportState, cast, seekPreviewBmp ->
-        SecondaryState(progressMap, preview, exportState, cast, seekPreviewBmp)
+        combine(seekPreviewExtractor.previewBitmap, extraEffectsFlow, ::Pair),
+    ) { progressMap, preview, exportState, cast, (seekPreviewBmp, effects) ->
+        SecondaryState(
+            progressMap = progressMap,
+            preview = preview,
+            exportState = exportState,
+            cast = cast,
+            seekPreviewBitmap = seekPreviewBmp,
+            eqBands = effects.first,
+            ambientGlow = effects.second,
+            bookmarks = effects.third,
+        )
     }
 
     private data class SecondaryState(
@@ -241,6 +290,9 @@ class PlayerViewModel(
         val exportState: ClipExportState,
         val cast: CastUiSnapshot,
         val seekPreviewBitmap: Bitmap?,
+        val eqBands: List<EqualizerBandState>,
+        val ambientGlow: AmbientGlowPalette,
+        val bookmarks: List<VideoBookmark>,
     )
 
     val uiState: StateFlow<PlayerUiState> = combine(
@@ -253,6 +305,7 @@ class PlayerViewModel(
         liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         PlayerUiState(
             activeVideo = snap.activeVideo,
+            isLockedSource = snap.isLockedSource,
             isLoading = snap.isLoading,
             isPlaying = snap.isPlaying,
             isBuffering = snap.isBuffering,
@@ -285,6 +338,20 @@ class PlayerViewModel(
             ),
             audioBoostPercent = prefs.audioBoostPercent,
             audioOffsetMs = snap.audioOffsetMs,
+            eqPreset = prefs.eqPreset,
+            eqBands = secondary.eqBands,
+            pictureConfig = PictureFilterConfig(
+                brightness = prefs.pictureBrightness,
+                contrast = prefs.pictureContrast,
+                saturation = prefs.pictureSaturation,
+                warmth = prefs.pictureWarmth,
+                ambientGlowEnabled = prefs.ambientGlowEnabled,
+            ),
+            ambientGlow = secondary.ambientGlow,
+            bookmarks = secondary.bookmarks,
+            onlineSubtitles = snap.onlineSubtitles,
+            isSearchingSubtitles = snap.isSearchingSubtitles,
+            subtitleSearchError = snap.subtitleSearchError,
             chapters = snap.chapters,
             abLoop = snap.abLoop,
             sleepTimerMode = snap.sleepTimerMode,
@@ -312,6 +379,7 @@ class PlayerViewModel(
     private val playerListener = object : Player.Listener {
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             audioEnhancer.attachToSession(audioSessionId)
+            equalizerController.attachToSession(audioSessionId)
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -328,6 +396,7 @@ class PlayerViewModel(
             when (playbackState) {
                 Player.STATE_READY -> {
                     audioEnhancer.attachToSession(player.audioSessionId)
+                    equalizerController.attachToSession(player.audioSessionId)
                     val dur = player.duration.coerceAtLeast(0L)
                     if (pendingResumeMs > 0L) {
                         val resumeAt = pendingResumeMs
@@ -464,10 +533,15 @@ class PlayerViewModel(
         }
         val saved = libraryRepository.getProgress(video.id)
         pendingResumeMs = if (saved?.shouldResume() == true) saved.positionMs else 0L
+        val sourceLocked = if (video.sourceId != EXTERNAL_SOURCE_ID) {
+            libraryRepository.getSourceById(video.sourceId)?.isLocked == true
+        } else false
+        activeVideoIdFlow.value = video.id
 
         snapshot.update {
             it.copy(
                 activeVideo = video,
+                isLockedSource = sourceLocked,
                 isLoading = true,
                 isBuffering = true,
                 positionMs = pendingResumeMs,
@@ -480,12 +554,16 @@ class PlayerViewModel(
                 chapters = emptyList(),
                 abLoop = AbLoopState(),
                 isSpeedBoostActive = false,
+                onlineSubtitles = emptyList(),
+                subtitleSearchError = null,
             )
         }
 
         val prefs = preferencesRepository.preferences.first()
         liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         audioEnhancer.setBoostPercent(prefs.audioBoostPercent)
+        equalizerController.applyPreset(prefs.eqPreset)
+        applyLanguagePreferences(prefs)
         player.volume = if (prefs.muted) 0f else prefs.volume
         player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         val mediaItem = MediaItem.Builder()
@@ -496,6 +574,7 @@ class PlayerViewModel(
         player.prepare()
         player.playWhenReady = !castController.isCasting.value
         seekPreviewExtractor.bind(video.uri)
+        ambientGlowSampler.bind(video.uri)
         pushLiveNotification(force = true)
 
         chapterJob = viewModelScope.launch {
@@ -536,6 +615,110 @@ class PlayerViewModel(
         audioEnhancer.attachToSession(player.audioSessionId)
         audioEnhancer.setBoostPercent(clamped)
         viewModelScope.launch { preferencesRepository.setAudioBoostPercent(clamped) }
+    }
+
+    fun setEqualizerPreset(preset: EqualizerPreset) {
+        equalizerController.attachToSession(player.audioSessionId)
+        equalizerController.applyPreset(preset)
+        viewModelScope.launch { preferencesRepository.setEqualizerPreset(preset) }
+    }
+
+    fun setEqualizerBandLevel(bandIndex: Int, levelMb: Int) {
+        equalizerController.attachToSession(player.audioSessionId)
+        equalizerController.setBandLevel(bandIndex, levelMb)
+        viewModelScope.launch { preferencesRepository.setEqualizerPreset(EqualizerPreset.CUSTOM) }
+    }
+
+    fun updatePictureConfig(config: PictureFilterConfig) {
+        viewModelScope.launch { preferencesRepository.setPictureConfig(config) }
+    }
+
+    fun resetPictureConfig() {
+        val keepGlow = uiState.value.pictureConfig.ambientGlowEnabled
+        viewModelScope.launch {
+            preferencesRepository.setPictureConfig(PictureFilterConfig(ambientGlowEnabled = keepGlow))
+        }
+    }
+
+    fun addCurrentBookmark(customLabel: String = "") {
+        val video = snapshot.value.activeVideo ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        viewModelScope.launch {
+            val saved = libraryRepository.addBookmark(video.id, pos, customLabel)
+            showTransientBanner("Bookmarked ${saved.label} (${VideoFormats.formatDurationMs(pos)})")
+        }
+    }
+
+    fun jumpToBookmark(bookmark: VideoBookmark) {
+        seekTo(bookmark.positionMs)
+        showTransientBanner(bookmark.label)
+    }
+
+    fun deleteBookmark(bookmarkId: String) {
+        viewModelScope.launch { libraryRepository.deleteBookmark(bookmarkId) }
+    }
+
+    fun searchOnlineSubtitles(query: String, languageCode: String = "") {
+        val cleanQuery = query.ifBlank { snapshot.value.activeVideo?.title.orEmpty() }
+        if (cleanQuery.isBlank()) return
+        val lang = languageCode.ifBlank {
+            val pref = uiState.value.subtitleStyle
+            when (pref.delayMs) {
+                else -> "eng"
+            }
+        }
+        snapshot.update { it.copy(isSearchingSubtitles = true, subtitleSearchError = null) }
+        viewModelScope.launch {
+            subtitleSearchService.search(cleanQuery, lang).fold(
+                onSuccess = { results ->
+                    snapshot.update {
+                        it.copy(
+                            isSearchingSubtitles = false,
+                            onlineSubtitles = results,
+                            subtitleSearchError = if (results.isEmpty()) "No subtitles found for \"$cleanQuery\"" else null,
+                        )
+                    }
+                },
+                onFailure = { err ->
+                    snapshot.update {
+                        it.copy(
+                            isSearchingSubtitles = false,
+                            subtitleSearchError = err.message ?: "Subtitle search unavailable",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun downloadOnlineSubtitle(result: RemoteSubtitleResult) {
+        showTransientBanner("Downloading ${result.fileName}...")
+        viewModelScope.launch {
+            subtitleSearchService.download(result).fold(
+                onSuccess = { uri ->
+                    addExternalSubtitle(uri)
+                    showTransientBanner("Loaded ${result.fileName}")
+                },
+                onFailure = { err ->
+                    showTransientBanner(err.message ?: "Failed to download subtitle")
+                },
+            )
+        }
+    }
+
+    private fun applyLanguagePreferences(prefs: PlayerPreferences) {
+        val builder = player.trackSelectionParameters.buildUpon()
+        if (prefs.preferredAudioLang.isNotBlank()) {
+            builder.setPreferredAudioLanguage(prefs.preferredAudioLang)
+        } else {
+            builder.setPreferredAudioLanguage(null)
+        }
+        if (prefs.preferredSubtitleLang.isNotBlank()) {
+            builder.setPreferredTextLanguage(prefs.preferredSubtitleLang)
+        } else {
+            builder.setPreferredTextLanguage(null)
+        }
+        player.trackSelectionParameters = builder.build()
     }
 
     fun adjustAudioOffsetMs(deltaMs: Long) {
@@ -1172,6 +1355,8 @@ class PlayerViewModel(
             liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
             preBoostSpeed = prefs.playbackSpeed
             audioEnhancer.setBoostPercent(prefs.audioBoostPercent)
+            equalizerController.applyPreset(prefs.eqPreset)
+            applyLanguagePreferences(prefs)
             player.volume = if (prefs.muted) 0f else prefs.volume
             player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         }
@@ -1220,6 +1405,10 @@ class PlayerViewModel(
                 }
                 if (snapshot.value.activeVideo != null) {
                     pushLiveNotification(force = false)
+                    val cur = uiState.value
+                    if (player.isPlaying && cur.pictureConfig.ambientGlowEnabled && cur.displayMode == PlayerDisplayMode.THEATER) {
+                        ambientGlowSampler.requestSample(pos)
+                    }
                 }
                 val sec = pos / 1000L
                 if (sec > 0L && sec != lastSavedSecond && sec % 5L == 0L) {
@@ -1271,7 +1460,9 @@ class PlayerViewModel(
         liveNotificationManager.cancel()
         previewController.stopPreview()
         audioEnhancer.release()
+        equalizerController.release()
         seekPreviewExtractor.release()
+        ambientGlowSampler.release()
         castController.stopDiscovery()
         player.removeListener(playerListener)
         player.release()

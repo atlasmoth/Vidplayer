@@ -5,6 +5,9 @@ import android.app.PictureInPictureParams
 import android.content.Context
 import android.content.ContextWrapper
 import android.graphics.Bitmap
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.RenderEffect
 import android.media.AudioManager
 import android.os.Build
 import android.provider.Settings
@@ -14,6 +17,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -109,6 +114,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
@@ -116,6 +122,8 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
@@ -137,6 +145,8 @@ import ebuka.vidplayer.core.designsystem.components.ExpressiveHudPill
 import ebuka.vidplayer.core.designsystem.components.ExpressiveStatusCard
 import ebuka.vidplayer.core.designsystem.components.ExpressiveVerticalGauge
 import ebuka.vidplayer.core.model.ChapterMarker
+import ebuka.vidplayer.core.model.EqualizerPreset
+import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.SleepTimerMode
@@ -320,6 +330,18 @@ fun PlayerScreen(
                         WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
                 }
                 win.attributes = params
+            }
+        }
+    }
+
+    DisposableEffect(activity, state.isLockedSource) {
+        val window = activity?.window
+        if (window != null && state.isLockedSource) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (state.isLockedSource) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
         }
     }
@@ -597,10 +619,14 @@ fun PlayerScreen(
 
         if (trackSheetOpen && !isInPip) {
             TrackSelectorSheet(
+                videoTitle = state.activeVideo?.title.orEmpty(),
                 audioTracks = state.audioTracks,
                 subtitleTracks = state.subtitleTracks,
                 subtitlesDisabled = state.subtitlesDisabled,
                 subtitleStyle = state.subtitleStyle,
+                onlineSubtitles = state.onlineSubtitles,
+                isSearchingSubtitles = state.isSearchingSubtitles,
+                subtitleSearchError = state.subtitleSearchError,
                 onSelectAudio = viewModel::selectAudioTrack,
                 onSelectSubtitle = viewModel::selectSubtitleTrack,
                 onPickExternalSubtitle = {
@@ -615,6 +641,8 @@ fun PlayerScreen(
                         ),
                     )
                 },
+                onSearchOnlineSubtitles = { q -> viewModel.searchOnlineSubtitles(q) },
+                onDownloadOnlineSubtitle = viewModel::downloadOnlineSubtitle,
                 onSubtitleFontScaleChange = viewModel::setSubtitleFontScale,
                 onSubtitleBgOpacityChange = viewModel::setSubtitleBgOpacity,
                 onSubtitleBottomMarginChange = viewModel::setSubtitleBottomMarginDp,
@@ -631,6 +659,10 @@ fun PlayerScreen(
                 clipExportState = state.clipExportState,
                 audioBoostPercent = state.audioBoostPercent,
                 audioOffsetMs = state.audioOffsetMs,
+                eqPreset = state.eqPreset,
+                eqBands = state.eqBands,
+                pictureConfig = state.pictureConfig,
+                bookmarks = state.bookmarks,
                 backgroundAudioEnabled = state.backgroundAudioEnabled,
                 sleepTimerMode = state.sleepTimerMode,
                 sleepTimerRemainingMs = state.sleepTimerRemainingMs,
@@ -638,6 +670,9 @@ fun PlayerScreen(
                 onStepFrameBack = { viewModel.stepFrame(forward = false) },
                 onStepFrameForward = { viewModel.stepFrame(forward = true) },
                 onCaptureFrame = viewModel::captureCurrentFrame,
+                onAddBookmark = viewModel::addCurrentBookmark,
+                onJumpToBookmark = viewModel::jumpToBookmark,
+                onDeleteBookmark = viewModel::deleteBookmark,
                 onSetPointA = viewModel::setAbPointA,
                 onSetPointB = viewModel::setAbPointB,
                 onClearAbLoop = viewModel::clearAbLoop,
@@ -646,6 +681,10 @@ fun PlayerScreen(
                 onAudioBoostChange = viewModel::setAudioBoostPercent,
                 onAdjustAudioOffset = viewModel::adjustAudioOffsetMs,
                 onResetAudioOffset = viewModel::resetAudioOffset,
+                onSelectEqPreset = viewModel::setEqualizerPreset,
+                onEqBandChange = viewModel::setEqualizerBandLevel,
+                onPictureConfigChange = viewModel::updatePictureConfig,
+                onResetPictureConfig = viewModel::resetPictureConfig,
                 onBackgroundAudioChange = viewModel::setBackgroundAudioEnabled,
                 onSleepTimerSelect = viewModel::setSleepTimer,
                 onJumpToChapter = viewModel::jumpToChapter,
@@ -711,6 +750,27 @@ private fun VideoStage(
     modifier: Modifier = Modifier,
 ) {
     val isFullscreen = state.displayMode == PlayerDisplayMode.FULLSCREEN
+    var hoverScrubPositionMs by remember { mutableStateOf<Long?>(null) }
+
+    val leftGlowColor by animateColorAsState(
+        targetValue = Color(state.ambientGlow.leftArgb),
+        animationSpec = tween(durationMillis = 1_400),
+        label = "ambientGlowLeft",
+    )
+    val rightGlowColor by animateColorAsState(
+        targetValue = Color(state.ambientGlow.rightArgb),
+        animationSpec = tween(durationMillis = 1_400),
+        label = "ambientGlowRight",
+    )
+
+    val videoRenderEffect = remember(state.pictureConfig) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !state.pictureConfig.isDefault) {
+            val matrix = buildPictureColorMatrix(state.pictureConfig)
+            RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(matrix)).asComposeRenderEffect()
+        } else {
+            null
+        }
+    }
 
     Box(
         modifier = modifier
@@ -740,6 +800,22 @@ private fun VideoStage(
                 onZoomPan = onZoomPan,
             ),
     ) {
+        if (!isFullscreen && !isInPip && state.pictureConfig.ambientGlowEnabled) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = listOf(
+                                leftGlowColor.copy(alpha = 0.52f),
+                                Color(0xFF04070A),
+                                rightGlowColor.copy(alpha = 0.52f),
+                            ),
+                        ),
+                    ),
+            )
+        }
+
         ContentFrame(
             player = viewModel.player,
             contentScale = contentScale,
@@ -750,6 +826,7 @@ private fun VideoStage(
                     scaleY = videoZoom
                     translationX = videoPanX
                     translationY = videoPanY
+                    renderEffect = videoRenderEffect
                 },
         )
 
@@ -1075,16 +1152,21 @@ private fun VideoStage(
                 ) {
                     val durationMs = state.durationMs.coerceAtLeast(1L)
                     val shownPositionMs = if (isSliderScrubbing) sliderPositionMs else state.positionMs
+                    val previewTargetMs = when {
+                        isSliderScrubbing -> sliderPositionMs
+                        hoverScrubPositionMs != null -> hoverScrubPositionMs
+                        else -> null
+                    }
 
-                    if (isSliderScrubbing) {
+                    if (previewTargetMs != null) {
                         Box(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
                             SeekPreviewThumbnailCard(
                                 bitmap = state.seekPreviewBitmap,
-                                positionMs = sliderPositionMs,
-                                chapterTitle = findChapterTitle(state.chapters, sliderPositionMs),
+                                positionMs = previewTargetMs,
+                                chapterTitle = findChapterTitle(state.chapters, previewTargetMs),
                             )
                         }
                     }
@@ -1102,7 +1184,33 @@ private fun VideoStage(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(30.dp),
+                                .height(30.dp)
+                                .pointerInput(durationMs) {
+                                    awaitPointerEventScope {
+                                        var lastHoverRequestWallMs = 0L
+                                        while (true) {
+                                            val event = awaitPointerEvent()
+                                            when (event.type) {
+                                                PointerEventType.Enter, PointerEventType.Move -> {
+                                                    val posX = event.changes.firstOrNull()?.position?.x ?: continue
+                                                    val ratio = (posX / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                                    val targetMs = (ratio * durationMs).toLong()
+                                                    hoverScrubPositionMs = targetMs
+                                                    val now = System.currentTimeMillis()
+                                                    if (now - lastHoverRequestWallMs >= 65L) {
+                                                        lastHoverRequestWallMs = now
+                                                        viewModel.requestSeekPreview(targetMs)
+                                                    }
+                                                }
+                                                PointerEventType.Exit -> {
+                                                    hoverScrubPositionMs = null
+                                                    if (!isSliderScrubbing) viewModel.clearSeekPreview()
+                                                }
+                                                else -> Unit
+                                            }
+                                        }
+                                    }
+                                },
                             contentAlignment = Alignment.Center,
                         ) {
                             Slider(
@@ -1119,8 +1227,9 @@ private fun VideoStage(
                                     inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                                 ),
                             )
-                            if (state.chapters.isNotEmpty() || state.abLoop.startMs != null) {
+                            if (state.chapters.isNotEmpty() || state.abLoop.startMs != null || state.bookmarks.isNotEmpty()) {
                                 val accentColor = MaterialTheme.colorScheme.tertiary
+                                val bookmarkColor = Color(0xFFFFCA62)
                                 Canvas(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1139,6 +1248,10 @@ private fun VideoStage(
                                                 strokeWidth = 2.dp.toPx(),
                                             )
                                         }
+                                    }
+                                    state.bookmarks.forEach { bm ->
+                                        val bx = (bm.positionMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()) * w
+                                        drawCircle(bookmarkColor, radius = 3.2.dp.toPx(), center = Offset(bx, midY))
                                     }
                                     val aMs = state.abLoop.startMs
                                     val bMs = state.abLoop.endMs
@@ -1173,6 +1286,9 @@ private fun VideoStage(
                         val hasActiveTool = state.abLoop.isActive ||
                             state.audioBoostPercent > 100 ||
                             state.audioOffsetMs != 0L ||
+                            state.eqPreset != EqualizerPreset.OFF ||
+                            !state.pictureConfig.isDefault ||
+                            state.bookmarks.isNotEmpty() ||
                             state.backgroundAudioEnabled ||
                             state.sleepTimerMode != SleepTimerMode.OFF ||
                             state.clipExportState.isExporting
@@ -1444,6 +1560,34 @@ private fun SeekPreviewThumbnailCard(
             }
         }
     }
+}
+
+private fun buildPictureColorMatrix(config: PictureFilterConfig): ColorMatrix {
+    val result = ColorMatrix()
+
+    if (config.saturation != 1f) {
+        val sat = ColorMatrix().apply { setSaturation(config.saturation.coerceIn(0f, 2f)) }
+        result.postConcat(sat)
+    }
+
+    val contrast = config.contrast.coerceIn(0.6f, 1.6f)
+    val brightnessOffset = config.brightness.coerceIn(-0.4f, 0.4f) * 255f
+    val translate = ((-0.5f * contrast + 0.5f) * 255f) + brightnessOffset
+    val warmth = config.warmth.coerceIn(-0.4f, 0.4f)
+    val rScale = (contrast * (1f + warmth * 0.35f)).coerceAtLeast(0.2f)
+    val gScale = contrast
+    val bScale = (contrast * (1f - warmth * 0.45f)).coerceAtLeast(0.2f)
+
+    val adjust = ColorMatrix(
+        floatArrayOf(
+            rScale, 0f, 0f, 0f, translate,
+            0f, gScale, 0f, 0f, translate,
+            0f, 0f, bScale, 0f, translate,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    )
+    result.postConcat(adjust)
+    return result
 }
 
 private fun findChapterTitle(chapters: List<ChapterMarker>, positionMs: Long): String? {

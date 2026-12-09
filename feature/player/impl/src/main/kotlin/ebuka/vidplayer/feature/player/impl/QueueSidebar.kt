@@ -52,6 +52,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -487,6 +491,7 @@ private fun QueueVideoRow(
     onEndPreviewScrub: () -> Unit,
 ) {
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
     val showLiveVideo = isPreviewing && previewPlayer != null && !previewState.hasError
     val hue = remember(video.id) { VideoFormats.hueForId(video.id) }
     val gradient = remember(hue) {
@@ -517,16 +522,23 @@ private fun QueueVideoRow(
         modifier = Modifier
             .fillMaxWidth()
             .pointerInput(video.id) {
+                var hoverJob: Job? = null
+                var entered = false
                 awaitPointerEventScope {
-                    var entered = false
                     while (true) {
                         val event = awaitPointerEvent()
                         when (event.type) {
                             PointerEventType.Enter -> {
-                                entered = true
-                                onStartPreview()
+                                hoverJob?.cancel()
+                                hoverJob = scope.launch {
+                                    delay(180L)
+                                    entered = true
+                                    onStartPreview()
+                                }
                             }
                             PointerEventType.Exit -> {
+                                hoverJob?.cancel()
+                                hoverJob = null
                                 if (entered) {
                                     entered = false
                                     onStopPreview()

@@ -22,7 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.Cast
@@ -30,6 +32,8 @@ import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
@@ -43,10 +47,12 @@ import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -55,6 +61,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,7 +75,11 @@ import ebuka.vidplayer.core.model.AbLoopState
 import ebuka.vidplayer.core.model.CastDeviceOption
 import ebuka.vidplayer.core.model.ChapterMarker
 import ebuka.vidplayer.core.model.ClipExportState
+import ebuka.vidplayer.core.model.EqualizerBandState
+import ebuka.vidplayer.core.model.EqualizerPreset
+import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.SleepTimerMode
+import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoFormats
 import kotlin.math.roundToInt
 
@@ -77,6 +91,10 @@ fun PlayerToolsSheet(
     clipExportState: ClipExportState,
     audioBoostPercent: Int,
     audioOffsetMs: Long,
+    eqPreset: EqualizerPreset,
+    eqBands: List<EqualizerBandState>,
+    pictureConfig: PictureFilterConfig,
+    bookmarks: List<VideoBookmark>,
     backgroundAudioEnabled: Boolean,
     sleepTimerMode: SleepTimerMode,
     sleepTimerRemainingMs: Long?,
@@ -84,6 +102,9 @@ fun PlayerToolsSheet(
     onStepFrameBack: () -> Unit,
     onStepFrameForward: () -> Unit,
     onCaptureFrame: () -> Unit,
+    onAddBookmark: (String) -> Unit,
+    onJumpToBookmark: (VideoBookmark) -> Unit,
+    onDeleteBookmark: (String) -> Unit,
     onSetPointA: () -> Unit,
     onSetPointB: () -> Unit,
     onClearAbLoop: () -> Unit,
@@ -92,12 +113,17 @@ fun PlayerToolsSheet(
     onAudioBoostChange: (Int) -> Unit,
     onAdjustAudioOffset: (Long) -> Unit,
     onResetAudioOffset: () -> Unit,
+    onSelectEqPreset: (EqualizerPreset) -> Unit,
+    onEqBandChange: (bandIndex: Int, levelMb: Int) -> Unit,
+    onPictureConfigChange: (PictureFilterConfig) -> Unit,
+    onResetPictureConfig: () -> Unit,
     onBackgroundAudioChange: (Boolean) -> Unit,
     onSleepTimerSelect: (SleepTimerMode) -> Unit,
     onJumpToChapter: (ChapterMarker) -> Unit,
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var bookmarkDraftLabel by remember { mutableStateOf("") }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -160,6 +186,224 @@ fun PlayerToolsSheet(
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Capture", maxLines = 1)
+                    }
+                }
+            }
+
+            item {
+                ToolSectionHeader(icon = Icons.Rounded.BookmarkAdd, title = "SCENE BOOKMARKS (${bookmarks.size})")
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedTextField(
+                                value = bookmarkDraftLabel,
+                                onValueChange = { bookmarkDraftLabel = it },
+                                label = { Text("Label at ${VideoFormats.formatDurationMs(positionMs)}") },
+                                singleLine = true,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Button(
+                                onClick = {
+                                    onAddBookmark(bookmarkDraftLabel)
+                                    bookmarkDraftLabel = ""
+                                },
+                                shape = CircleShape,
+                            ) {
+                                Text("Save")
+                            }
+                        }
+                        bookmarks.forEach { bm ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(MaterialTheme.shapes.small)
+                                    .clickable {
+                                        onJumpToBookmark(bm)
+                                        onDismiss()
+                                    }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Text(
+                                    text = VideoFormats.formatDurationMs(bm.positionMs),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                )
+                                Text(
+                                    text = bm.label,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(
+                                    onClick = { onDeleteBookmark(bm.id) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete bookmark",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                ToolSectionHeader(icon = Icons.Rounded.AutoAwesome, title = "PICTURE & AMBIENT GLOW")
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Theater ambient glow", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Subtle cinema backlight synced to video colors",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = pictureConfig.ambientGlowEnabled,
+                                onCheckedChange = {
+                                    onPictureConfigChange(pictureConfig.copy(ambientGlowEnabled = it))
+                                },
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        PictureSliderRow(
+                            label = "Brightness",
+                            valueText = "${(pictureConfig.brightness * 100).roundToInt()}%",
+                            value = pictureConfig.brightness,
+                            range = -0.35f..0.35f,
+                            onChange = { onPictureConfigChange(pictureConfig.copy(brightness = it)) },
+                        )
+                        PictureSliderRow(
+                            label = "Contrast",
+                            valueText = "${(pictureConfig.contrast * 100).roundToInt()}%",
+                            value = pictureConfig.contrast,
+                            range = 0.6f..1.5f,
+                            onChange = { onPictureConfigChange(pictureConfig.copy(contrast = it)) },
+                        )
+                        PictureSliderRow(
+                            label = "Saturation",
+                            valueText = "${(pictureConfig.saturation * 100).roundToInt()}%",
+                            value = pictureConfig.saturation,
+                            range = 0f..1.8f,
+                            onChange = { onPictureConfigChange(pictureConfig.copy(saturation = it)) },
+                        )
+                        PictureSliderRow(
+                            label = "Warmth / Night shift",
+                            valueText = "${(pictureConfig.warmth * 100).roundToInt()}%",
+                            value = pictureConfig.warmth,
+                            range = -0.35f..0.35f,
+                            onChange = { onPictureConfigChange(pictureConfig.copy(warmth = it)) },
+                        )
+
+                        if (!pictureConfig.isDefault) {
+                            TextButton(
+                                onClick = onResetPictureConfig,
+                                modifier = Modifier.align(Alignment.End),
+                            ) {
+                                Text("Reset picture")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                ToolSectionHeader(icon = Icons.Rounded.Equalizer, title = "EQUALIZER & NIGHT MODE")
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            EqualizerPreset.entries.forEach { preset ->
+                                FilterChip(
+                                    selected = eqPreset == preset,
+                                    onClick = { onSelectEqPreset(preset) },
+                                    label = { Text(preset.label) },
+                                )
+                            }
+                        }
+
+                        if (eqPreset != EqualizerPreset.OFF && eqBands.isNotEmpty()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            eqBands.forEach { band ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = band.freqLabel,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.width(50.dp),
+                                    )
+                                    Slider(
+                                        value = band.levelMb.toFloat(),
+                                        onValueChange = { onEqBandChange(band.index, it.roundToInt()) },
+                                        valueRange = band.minMb.toFloat()..band.maxMb.toFloat(),
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = "${if (band.levelMb > 0) "+" else ""}${band.levelMb / 100}dB",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.width(42.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -692,6 +936,35 @@ fun CastDevicesSheet(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun PictureSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onChange: (Float) -> Unit,
+) {
+    Column {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onChange,
+            valueRange = range,
+        )
     }
 }
 

@@ -27,10 +27,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Audiotrack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
+import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -38,6 +41,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -45,6 +49,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.text.Cue
 import ebuka.vidplayer.core.model.AudioTrackOption
+import ebuka.vidplayer.core.model.RemoteSubtitleResult
 import ebuka.vidplayer.core.model.SubtitleStyleConfig
 import ebuka.vidplayer.core.model.SubtitleTrackOption
 import kotlin.math.roundToInt
@@ -142,13 +150,19 @@ fun SubtitleOverlay(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TrackSelectorSheet(
+    videoTitle: String = "",
     audioTracks: List<AudioTrackOption>,
     subtitleTracks: List<SubtitleTrackOption>,
     subtitlesDisabled: Boolean,
     subtitleStyle: SubtitleStyleConfig,
+    onlineSubtitles: List<RemoteSubtitleResult> = emptyList(),
+    isSearchingSubtitles: Boolean = false,
+    subtitleSearchError: String? = null,
     onSelectAudio: (groupIndex: Int, trackIndex: Int) -> Unit,
     onSelectSubtitle: (groupIndex: Int?, trackIndex: Int?) -> Unit,
     onPickExternalSubtitle: () -> Unit,
+    onSearchOnlineSubtitles: (String) -> Unit = {},
+    onDownloadOnlineSubtitle: (RemoteSubtitleResult) -> Unit = {},
     onSubtitleFontScaleChange: (Float) -> Unit,
     onSubtitleBgOpacityChange: (Float) -> Unit,
     onSubtitleBottomMarginChange: (Int) -> Unit,
@@ -157,6 +171,7 @@ fun TrackSelectorSheet(
     onDismiss: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var searchQuery by remember(videoTitle) { mutableStateOf(videoTitle) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -261,6 +276,65 @@ fun TrackSelectorSheet(
                     selected = !subtitlesDisabled && track.isSelected,
                     onClick = {
                         onSelectSubtitle(track.groupIndex, track.trackIndex)
+                        onDismiss()
+                    },
+                )
+            }
+
+            item(key = "online_subtitles") {
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(8.dp))
+                SectionHeader(
+                    icon = Icons.Rounded.CloudDownload,
+                    title = "SEARCH ONLINE SUBTITLES",
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        label = { Text("Title") },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FilledTonalButton(
+                        onClick = { onSearchOnlineSubtitles(searchQuery) },
+                        enabled = !isSearchingSubtitles && searchQuery.isNotBlank(),
+                        shape = CircleShape,
+                    ) {
+                        if (isSearchingSubtitles) {
+                            CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                if (subtitleSearchError != null) {
+                    Text(
+                        text = subtitleSearchError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+
+            items(
+                items = onlineSubtitles,
+                key = { "online_${it.id}" },
+            ) { result ->
+                TrackOptionRow(
+                    label = result.fileName,
+                    details = "${result.language} · ${result.provider}",
+                    selected = false,
+                    leadingIcon = Icons.Rounded.CloudDownload,
+                    onClick = {
+                        onDownloadOnlineSubtitle(result)
                         onDismiss()
                     },
                 )
