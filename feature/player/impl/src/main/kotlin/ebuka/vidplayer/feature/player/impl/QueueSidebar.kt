@@ -128,8 +128,8 @@ fun ModalExpressiveQueueSidebar(
             Surface(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .fillMaxWidth(0.88f)
                     .widthIn(max = sidebarWidth)
+                    .fillMaxWidth(0.88f)
                     .pointerInput(Unit) {
                         var dragAccumulated = 0f
                         detectHorizontalDragGestures(

@@ -19,6 +19,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -389,63 +391,79 @@ fun PlayerScreen(
                         onEnterPip = enterPip,
                     )
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(MaterialTheme.shapes.large)
-                            .background(Color.Black),
-                    ) {
-                        VideoStage(
-                            state = state,
-                            viewModel = viewModel,
-                            contentScale = contentScale,
-                            controlsVisible = controlsVisible,
-                            hudState = hudState,
-                            isSliderScrubbing = isSliderScrubbing,
-                            sliderPositionMs = sliderPositionMs,
-                            speedMenuExpanded = speedMenuExpanded,
-                            onSpeedMenuExpandedChange = { speedMenuExpanded = it },
-                            currentBrightnessProvider = { currentBrightness },
-                            currentVolumeProvider = { readSystemVolumeFraction(audioManager) },
-                            onSingleTap = { controlsVisible = !controlsVisible },
-                            onDoubleTapLeft = {
-                                viewModel.seekBy(-seekStepMs)
-                                hudState = GestureHudState.TapAction("−${state.seekStepSeconds}s", isSeekForward = false)
-                            },
-                            onDoubleTapCenter = {
-                                val playing = viewModel.togglePlayPause()
-                                hudState = GestureHudState.TapAction(if (playing) "Play" else "Pause")
-                            },
-                            onDoubleTapRight = {
-                                viewModel.seekBy(seekStepMs)
-                                hudState = GestureHudState.TapAction("+${state.seekStepSeconds}s", isSeekForward = true)
-                            },
-                            onScrubStart = { viewModel.pausePlayback() },
-                            onScrubUpdate = { target, delta ->
-                                viewModel.seekTo(target)
-                                hudState = GestureHudState.Scrub(target, delta)
-                            },
-                            onScrubEnd = { wasPlaying ->
-                                hudState = GestureHudState.None
-                                if (wasPlaying) viewModel.player.play()
-                            },
-                            onBrightnessChange = applyBrightness,
-                            onVolumeChange = applyVolume,
-                            onVerticalDragEnd = { hudState = GestureHudState.None },
-                            onSliderScrubChange = { pos ->
-                                isSliderScrubbing = true
-                                sliderPositionMs = pos
-                            },
-                            onSliderScrubFinish = {
-                                viewModel.seekTo(sliderPositionMs)
-                                isSliderScrubbing = false
-                            },
-                            onBack = onBack,
-                            onEnterPip = enterPip,
-                            showTopBarInStage = false,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                        val wideLandscape = maxWidth > 700.dp
+                        val stageModifier = if (wideLandscape) {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 320.dp, max = 560.dp)
+                                .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(MaterialTheme.shapes.large)
+                                .background(Color.Black),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(modifier = stageModifier) {
+                                VideoStage(
+                                    state = state,
+                                    viewModel = viewModel,
+                                    contentScale = contentScale,
+                                    controlsVisible = controlsVisible,
+                                    hudState = hudState,
+                                    isSliderScrubbing = isSliderScrubbing,
+                                    sliderPositionMs = sliderPositionMs,
+                                    speedMenuExpanded = speedMenuExpanded,
+                                    onSpeedMenuExpandedChange = { speedMenuExpanded = it },
+                                    currentBrightnessProvider = { currentBrightness },
+                                    currentVolumeProvider = { readSystemVolumeFraction(audioManager) },
+                                    onSingleTap = { controlsVisible = !controlsVisible },
+                                    onDoubleTapLeft = {
+                                        viewModel.seekBy(-seekStepMs)
+                                        hudState = GestureHudState.TapAction("−${state.seekStepSeconds}s", isSeekForward = false)
+                                    },
+                                    onDoubleTapCenter = {
+                                        val playing = viewModel.togglePlayPause()
+                                        hudState = GestureHudState.TapAction(if (playing) "Play" else "Pause")
+                                    },
+                                    onDoubleTapRight = {
+                                        viewModel.seekBy(seekStepMs)
+                                        hudState = GestureHudState.TapAction("+${state.seekStepSeconds}s", isSeekForward = true)
+                                    },
+                                    onScrubStart = { viewModel.pausePlayback() },
+                                    onScrubUpdate = { target, delta ->
+                                        viewModel.seekTo(target)
+                                        hudState = GestureHudState.Scrub(target, delta)
+                                    },
+                                    onScrubEnd = { wasPlaying ->
+                                        hudState = GestureHudState.None
+                                        if (wasPlaying) viewModel.player.play()
+                                    },
+                                    onBrightnessChange = applyBrightness,
+                                    onVolumeChange = applyVolume,
+                                    onVerticalDragEnd = { hudState = GestureHudState.None },
+                                    onSliderScrubChange = { pos ->
+                                        isSliderScrubbing = true
+                                        sliderPositionMs = pos
+                                    },
+                                    onSliderScrubFinish = {
+                                        viewModel.seekTo(sliderPositionMs)
+                                        isSliderScrubbing = false
+                                    },
+                                    onBack = onBack,
+                                    onEnterPip = enterPip,
+                                    showTopBarInStage = false,
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                     }
 
                     NormalModeMetadataFooter(
