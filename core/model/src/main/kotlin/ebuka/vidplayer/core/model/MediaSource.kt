@@ -1,0 +1,22 @@
+package ebuka.vidplayer.core.model
+
+import kotlinx.serialization.Serializable
+
+@Serializable
+enum class MediaSourceType {
+    LOCAL_FOLDER,
+    EXTERNAL_STORAGE,
+    VIDS_SERVER,
+}
+
+@Serializable
+data class MediaSource(
+    val id: String,
+    val name: String,
+    val uri: String,
+    val type: MediaSourceType,
+    val includeSubfolders: Boolean = true,
+    val isAvailable: Boolean = true,
+    val videoCount: Int = 0,
+    val lastSyncedAtMs: Long = 0L,
+)
