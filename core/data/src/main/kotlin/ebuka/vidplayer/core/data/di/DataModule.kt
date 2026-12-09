@@ -1,6 +1,7 @@
 package ebuka.vidplayer.core.data.di
 
 import androidx.room.Room
+import ebuka.vidplayer.core.data.backup.BackupManager
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.local.db.VidplayerDatabase
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
@@ -10,6 +11,7 @@ import ebuka.vidplayer.core.data.network.WifiTransferServer
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.saf.SafVideoScanner
 import ebuka.vidplayer.core.data.security.BiometricVaultManager
+import ebuka.vidplayer.core.data.storage.StorageAnalyzer
 import ebuka.vidplayer.core.data.thumbnails.ThumbnailGenerator
 import ebuka.vidplayer.core.data.work.FolderSyncWorker
 import ebuka.vidplayer.core.data.work.ThumbnailPreloadWorker
@@ -86,6 +88,8 @@ val dataModule = module {
     single { SmbWebDavScanner(get()) }
     single { WifiTransferServer(androidContext(), get()) }
     single { BiometricVaultManager() }
+    single { StorageAnalyzer(get()) }
+    single { BackupManager(androidContext(), get(), get(), get(), get(), get(), get()) }
     single { ThumbnailGenerator(androidContext()) }
     single { WorkScheduler(androidContext()) }
 
@@ -97,6 +101,7 @@ val dataModule = module {
             progressDao = get(),
             playlistDao = get(),
             bookmarkDao = get(),
+            folderProfileDao = get(),
             safScanner = get(),
             filesystemScanner = get(),
             vidsApiClient = get(),

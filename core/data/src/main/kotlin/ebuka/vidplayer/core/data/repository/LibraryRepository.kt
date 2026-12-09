@@ -6,6 +6,7 @@ import android.net.Uri
 import android.provider.DocumentsContract
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.local.db.BookmarkDao
+import ebuka.vidplayer.core.data.local.db.FolderProfileDao
 import ebuka.vidplayer.core.data.local.db.MediaSourceDao
 import ebuka.vidplayer.core.data.local.db.PlaybackProgressDao
 import ebuka.vidplayer.core.data.local.db.PlaybackProgressEntity
@@ -22,6 +23,7 @@ import ebuka.vidplayer.core.data.saf.SafVideoScanner
 import ebuka.vidplayer.core.data.saf.SourceUnavailableException
 import ebuka.vidplayer.core.data.thumbnails.ThumbnailGenerator
 import ebuka.vidplayer.core.data.work.WorkScheduler
+import ebuka.vidplayer.core.model.FolderPlaybackProfile
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
 import ebuka.vidplayer.core.model.NetworkCredentials
@@ -58,6 +60,7 @@ class LibraryRepository(
     private val progressDao: PlaybackProgressDao,
     private val playlistDao: PlaylistDao,
     private val bookmarkDao: BookmarkDao,
+    private val folderProfileDao: FolderProfileDao,
     private val safScanner: SafVideoScanner,
     private val filesystemScanner: FilesystemVideoScanner,
     private val vidsApiClient: VidsApiClient,
@@ -211,10 +214,27 @@ class LibraryRepository(
     suspend fun getProgress(videoId: String): PlaybackProgress? =
         progressDao.get(videoId)?.toDomain()
 
+    suspend fun getFolderProfile(sourceId: String): FolderPlaybackProfile? =
+        folderProfileDao.get(sourceId)?.toDomain()
+
+    suspend fun saveFolderProfile(profile: FolderPlaybackProfile) = withContext(Dispatchers.IO) {
+        folderProfileDao.upsert(profile.toEntity())
+    }
+
+    suspend fun clearFolderProfile(sourceId: String) = withContext(Dispatchers.IO) {
+        folderProfileDao.delete(sourceId)
+    }
+
+    suspend fun removeBrokenVideoEntry(videoId: String) = withContext(Dispatchers.IO) {
+        videoDao.deleteById(videoId)
+        progressDao.delete(videoId)
+    }
+
     suspend fun saveProgress(videoId: String, positionMs: Long, durationMs: Long) {
         if (positionMs < 1_000L) return
         if (durationMs > 0L && positionMs >= durationMs - PlaybackProgress.END_THRESHOLD_MS) {
             progressDao.delete(videoId)
+            notifyWidgetsChanged()
             return
         }
         progressDao.upsert(
@@ -228,10 +248,21 @@ class LibraryRepository(
         if (durationMs > 0L) {
             videoDao.updateDuration(videoId, durationMs)
         }
+        notifyWidgetsChanged()
     }
 
     suspend fun clearProgress(videoId: String) {
         progressDao.delete(videoId)
+        notifyWidgetsChanged()
+    }
+
+    private fun notifyWidgetsChanged() {
+        try {
+            context.sendBroadcast(
+                Intent(ACTION_CONTINUE_WATCHING_UPDATED).setPackage(context.packageName),
+            )
+        } catch (_: Exception) {
+        }
     }
 
     suspend fun markVideoViewed(videoId: String) {
@@ -625,5 +656,9 @@ class LibraryRepository(
         }
         val directed = if (direction == SortDirection.DESC) baseComparator.reversed() else baseComparator
         return items.sortedWith(directed)
+    }
+
+    companion object {
+        const val ACTION_CONTINUE_WATCHING_UPDATED = "ebuka.vidplayer.app.ACTION_CONTINUE_WATCHING_UPDATED"
     }
 }
