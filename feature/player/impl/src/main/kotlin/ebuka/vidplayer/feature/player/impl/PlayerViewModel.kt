@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.SystemClock
 import android.provider.OpenableColumns
+import androidx.annotation.OptIn
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.C
@@ -18,6 +19,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
@@ -29,6 +31,7 @@ import ebuka.vidplayer.core.model.ChapterMarker
 import ebuka.vidplayer.core.model.ClipExportState
 import ebuka.vidplayer.core.model.EqualizerBandState
 import ebuka.vidplayer.core.model.EqualizerPreset
+import ebuka.vidplayer.core.model.FolderPlaybackProfile
 import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlayerDisplayMode
@@ -41,6 +44,7 @@ import ebuka.vidplayer.core.model.SubtitleTrackOption
 import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.model.VideoTransformState
 import ebuka.vidplayer.core.player.AmbientGlowPalette
 import ebuka.vidplayer.core.player.AmbientGlowSampler
 import ebuka.vidplayer.core.player.AudioEnhancerController
@@ -48,9 +52,12 @@ import ebuka.vidplayer.core.player.CastController
 import ebuka.vidplayer.core.player.ChapterExtractor
 import ebuka.vidplayer.core.player.DelayAudioProcessor
 import ebuka.vidplayer.core.player.EqualizerController
+import ebuka.vidplayer.core.player.FilmstripExtractor
+import ebuka.vidplayer.core.player.FilmstripFrame
 import ebuka.vidplayer.core.player.FrameCaptureHelper
 import ebuka.vidplayer.core.player.LivePlaybackCommand
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
+import ebuka.vidplayer.core.player.MiniPlayerCoordinator
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
 import ebuka.vidplayer.core.player.SeekPreviewExtractor
@@ -124,6 +131,14 @@ data class PlayerUiState(
     val sleepTimerRemainingMs: Long? = null,
     val seekPreviewBitmap: Bitmap? = null,
     val seekPreviewPositionMs: Long = 0L,
+    val filmstripFrames: List<FilmstripFrame> = emptyList(),
+    val filmstripScrubEnabled: Boolean = true,
+    val skipSilenceEnabled: Boolean = false,
+    val videoTransform: VideoTransformState = VideoTransformState(),
+    val hasFolderProfile: Boolean = false,
+    val dualVideo: VideoItem? = null,
+    val dualSyncEnabled: Boolean = true,
+    val dualAudioFocus: Int = 0,
     val clipExportState: ClipExportState = ClipExportState(),
     val castDevices: List<CastDeviceOption> = emptyList(),
     val isCasting: Boolean = false,
@@ -165,6 +180,11 @@ private data class PlaybackSnapshot(
     val onlineSubtitles: List<RemoteSubtitleResult> = emptyList(),
     val isSearchingSubtitles: Boolean = false,
     val subtitleSearchError: String? = null,
+    val videoTransform: VideoTransformState = VideoTransformState(),
+    val hasFolderProfile: Boolean = false,
+    val dualVideo: VideoItem? = null,
+    val dualSyncEnabled: Boolean = true,
+    val dualAudioFocus: Int = 0,
 )
 
 private data class CastUiSnapshot(
@@ -174,7 +194,8 @@ private data class CastUiSnapshot(
     val statusMessage: String? = null,
 )
 
-@OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class PlayerViewModel(
     private val context: Context,
     private val libraryRepository: LibraryRepository,
@@ -183,6 +204,8 @@ class PlayerViewModel(
     private val previewController: PreviewPlayerController,
     private val liveNotificationManager: LivePlaybackNotificationManager,
     private val seekPreviewExtractor: SeekPreviewExtractor,
+    private val filmstripExtractor: FilmstripExtractor,
+    private val miniPlayerCoordinator: MiniPlayerCoordinator,
     private val frameCaptureHelper: FrameCaptureHelper,
     private val chapterExtractor: ChapterExtractor,
     private val audioEnhancer: AudioEnhancerController,
@@ -194,9 +217,17 @@ class PlayerViewModel(
     private val castController: CastController,
 ) : ViewModel() {
 
-    val player: ExoPlayer = mediaFactory.createMainPlayer(
+    private var _player: ExoPlayer = mediaFactory.createMainPlayer(
         audioProcessors = arrayOf(delayAudioProcessor),
     )
+    val player: ExoPlayer
+        get() = _player
+
+    private var _secondaryPlayer: ExoPlayer? = null
+    val secondaryPlayer: ExoPlayer?
+        get() = _secondaryPlayer
+
+    private var handedOffToMiniPlayer = false
 
     val previewPlayer: Player?
         get() = previewController.activePlayer
@@ -261,9 +292,17 @@ class PlayerViewModel(
         equalizerController.bands,
         ambientGlowSampler.palette,
         bookmarksFlow,
-    ) { eqBands, glow, bookmarks ->
-        Triple(eqBands, glow, bookmarks)
+        filmstripExtractor.frames,
+    ) { eqBands, glow, bookmarks, filmstrip ->
+        ExtraEffectsData(eqBands, glow, bookmarks, filmstrip)
     }
+
+    private data class ExtraEffectsData(
+        val eqBands: List<EqualizerBandState>,
+        val glow: AmbientGlowPalette,
+        val bookmarks: List<VideoBookmark>,
+        val filmstrip: List<FilmstripFrame>,
+    )
 
     private val secondaryFlows = combine(
         libraryRepository.observeProgressMap(),
@@ -278,9 +317,10 @@ class PlayerViewModel(
             exportState = exportState,
             cast = cast,
             seekPreviewBitmap = seekPreviewBmp,
-            eqBands = effects.first,
-            ambientGlow = effects.second,
-            bookmarks = effects.third,
+            eqBands = effects.eqBands,
+            ambientGlow = effects.glow,
+            bookmarks = effects.bookmarks,
+            filmstrip = effects.filmstrip,
         )
     }
 
@@ -293,6 +333,7 @@ class PlayerViewModel(
         val eqBands: List<EqualizerBandState>,
         val ambientGlow: AmbientGlowPalette,
         val bookmarks: List<VideoBookmark>,
+        val filmstrip: List<FilmstripFrame>,
     )
 
     val uiState: StateFlow<PlayerUiState> = combine(
@@ -358,6 +399,14 @@ class PlayerViewModel(
             sleepTimerRemainingMs = snap.sleepTimerRemainingMs,
             seekPreviewBitmap = secondary.seekPreviewBitmap,
             seekPreviewPositionMs = snap.seekPreviewPositionMs,
+            filmstripFrames = secondary.filmstrip,
+            filmstripScrubEnabled = prefs.filmstripScrubEnabled,
+            skipSilenceEnabled = prefs.skipSilenceEnabled,
+            videoTransform = snap.videoTransform,
+            hasFolderProfile = snap.hasFolderProfile,
+            dualVideo = snap.dualVideo,
+            dualSyncEnabled = snap.dualSyncEnabled,
+            dualAudioFocus = snap.dualAudioFocus,
             clipExportState = secondary.exportState,
             castDevices = secondary.cast.devices,
             isCasting = secondary.cast.isCasting,
@@ -536,16 +585,30 @@ class PlayerViewModel(
         val sourceLocked = if (video.sourceId != EXTERNAL_SOURCE_ID) {
             libraryRepository.getSourceById(video.sourceId)?.isLocked == true
         } else false
+        val folderProfile = if (video.sourceId != EXTERNAL_SOURCE_ID) {
+            libraryRepository.getFolderProfile(video.sourceId)
+        } else null
         activeVideoIdFlow.value = video.id
+
+        val reclaimed = miniPlayerCoordinator.claimPlayerForVideo(video.id)
+        if (reclaimed != null) {
+            _player.removeListener(playerListener)
+            _player.release()
+            _player = reclaimed
+            _player.addListener(playerListener)
+            pendingResumeMs = 0L
+        }
 
         snapshot.update {
             it.copy(
                 activeVideo = video,
                 isLockedSource = sourceLocked,
-                isLoading = true,
-                isBuffering = true,
-                positionMs = pendingResumeMs,
-                durationMs = video.durationMs,
+                hasFolderProfile = folderProfile != null,
+                isLoading = reclaimed == null,
+                isBuffering = reclaimed == null,
+                isPlaying = reclaimed?.isPlaying ?: false,
+                positionMs = reclaimed?.currentPosition?.coerceAtLeast(0L) ?: pendingResumeMs,
+                durationMs = reclaimed?.duration?.coerceAtLeast(video.durationMs) ?: video.durationMs,
                 resumedFromMs = 0L,
                 errorMessage = null,
                 audioTracks = emptyList(),
@@ -553,6 +616,7 @@ class PlayerViewModel(
                 activeCues = emptyList(),
                 chapters = emptyList(),
                 abLoop = AbLoopState(),
+                videoTransform = VideoTransformState(),
                 isSpeedBoostActive = false,
                 onlineSubtitles = emptyList(),
                 subtitleSearchError = null,
@@ -562,18 +626,40 @@ class PlayerViewModel(
         val prefs = preferencesRepository.preferences.first()
         liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         audioEnhancer.setBoostPercent(prefs.audioBoostPercent)
-        equalizerController.applyPreset(prefs.eqPreset)
-        applyLanguagePreferences(prefs)
+        val effectiveSpeed = folderProfile?.playbackSpeed ?: prefs.playbackSpeed
+        val effectiveSkipSilence = folderProfile?.skipSilence ?: prefs.skipSilenceEnabled
+        val effectiveEq = folderProfile?.eqPreset ?: prefs.eqPreset
+        val effectiveAudioLang = folderProfile?.preferredAudioLang?.ifBlank { prefs.preferredAudioLang } ?: prefs.preferredAudioLang
+        val effectiveSubLang = folderProfile?.preferredSubtitleLang?.ifBlank { prefs.preferredSubtitleLang } ?: prefs.preferredSubtitleLang
+
+        equalizerController.applyPreset(effectiveEq)
+        applyLanguagePreferences(effectiveAudioLang, effectiveSubLang)
+        player.skipSilenceEnabled = effectiveSkipSilence
         player.volume = if (prefs.muted) 0f else prefs.volume
-        player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
-        val mediaItem = MediaItem.Builder()
-            .setUri(Uri.parse(video.uri))
-            .setSubtitleConfigurations(currentExternalSubtitles)
-            .build()
-        player.setMediaItem(mediaItem)
-        player.prepare()
-        player.playWhenReady = !castController.isCasting.value
+        player.playbackParameters = PlaybackParameters(effectiveSpeed)
+
+        if (folderProfile != null) {
+            preferencesRepository.setPlaybackSpeed(effectiveSpeed)
+            preferencesRepository.setSkipSilenceEnabled(effectiveSkipSilence)
+            preferencesRepository.setEqualizerPreset(effectiveEq)
+            preferencesRepository.setResizeMode(folderProfile.resizeMode)
+        }
+
+        if (reclaimed == null) {
+            val mediaItem = MediaItem.Builder()
+                .setUri(Uri.parse(video.uri))
+                .setSubtitleConfigurations(currentExternalSubtitles)
+                .build()
+            player.setMediaItem(mediaItem)
+            player.prepare()
+            player.playWhenReady = !castController.isCasting.value
+        } else {
+            refreshTracksState(player.currentTracks)
+            audioEnhancer.attachToSession(player.audioSessionId)
+            equalizerController.attachToSession(player.audioSessionId)
+        }
         seekPreviewExtractor.bind(video.uri)
+        filmstripExtractor.bind(video.uri)
         ambientGlowSampler.bind(video.uri)
         pushLiveNotification(force = true)
 
@@ -587,12 +673,138 @@ class PlayerViewModel(
 
     fun requestSeekPreview(positionMs: Long) {
         if (snapshot.value.activeVideo == null) return
+        val dur = player.duration.coerceAtLeast(snapshot.value.durationMs)
         snapshot.update { it.copy(seekPreviewPositionMs = positionMs) }
         seekPreviewExtractor.requestFrameAt(positionMs)
+        if (uiState.value.filmstripScrubEnabled && dur > 0L) {
+            filmstripExtractor.requestFilmstrip(positionMs, dur)
+        }
     }
 
     fun clearSeekPreview() {
         seekPreviewExtractor.clearPreview()
+        filmstripExtractor.clear()
+    }
+
+    fun setSkipSilenceEnabled(enabled: Boolean) {
+        player.skipSilenceEnabled = enabled
+        viewModelScope.launch { preferencesRepository.setSkipSilenceEnabled(enabled) }
+        showTransientBanner(if (enabled) "Skip silence enabled" else "Skip silence off")
+    }
+
+    fun setFilmstripScrubEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setFilmstripScrubEnabled(enabled) }
+    }
+
+    fun rotateVideoClockwise() {
+        snapshot.update { it.copy(videoTransform = it.videoTransform.rotatedClockwise()) }
+    }
+
+    fun toggleFlipHorizontal() {
+        snapshot.update {
+            it.copy(videoTransform = it.videoTransform.copy(flipHorizontal = !it.videoTransform.flipHorizontal))
+        }
+    }
+
+    fun toggleFlipVertical() {
+        snapshot.update {
+            it.copy(videoTransform = it.videoTransform.copy(flipVertical = !it.videoTransform.flipVertical))
+        }
+    }
+
+    fun resetVideoTransform() {
+        snapshot.update { it.copy(videoTransform = VideoTransformState()) }
+    }
+
+    fun saveCurrentFolderProfile() {
+        val video = snapshot.value.activeVideo ?: return
+        if (video.sourceId == EXTERNAL_SOURCE_ID) return
+        val cur = uiState.value
+        viewModelScope.launch {
+            val prefs = preferencesRepository.preferences.first()
+            libraryRepository.saveFolderProfile(
+                FolderPlaybackProfile(
+                    sourceId = video.sourceId,
+                    playbackSpeed = cur.playbackSpeed,
+                    skipSilence = cur.skipSilenceEnabled,
+                    eqPreset = cur.eqPreset,
+                    resizeMode = cur.resizeMode,
+                    preferredAudioLang = prefs.preferredAudioLang,
+                    preferredSubtitleLang = prefs.preferredSubtitleLang,
+                ),
+            )
+            snapshot.update { it.copy(hasFolderProfile = true) }
+            showTransientBanner("Saved playback profile for this folder")
+        }
+    }
+
+    fun clearCurrentFolderProfile() {
+        val video = snapshot.value.activeVideo ?: return
+        if (video.sourceId == EXTERNAL_SOURCE_ID) return
+        viewModelScope.launch {
+            libraryRepository.clearFolderProfile(video.sourceId)
+            snapshot.update { it.copy(hasFolderProfile = false) }
+            showTransientBanner("Cleared folder playback profile")
+        }
+    }
+
+    fun minimizeToMiniPlayer(): Boolean {
+        val video = snapshot.value.activeVideo ?: return false
+        closeDualVideo()
+        handedOffToMiniPlayer = true
+        player.removeListener(playerListener)
+        miniPlayerCoordinator.minimize(player, video)
+        return true
+    }
+
+    fun openDualVideo(video: VideoItem) {
+        closeDualVideo()
+        val sec = mediaFactory.createDualSecondaryPlayer()
+        sec.setMediaItem(MediaItem.fromUri(Uri.parse(video.uri)))
+        sec.prepare()
+        sec.playWhenReady = player.isPlaying
+        _secondaryPlayer = sec
+        snapshot.update { it.copy(dualVideo = video, dualAudioFocus = 0) }
+        applyDualAudioFocus(0)
+        showTransientBanner("Side-by-side: ${video.title}")
+    }
+
+    fun closeDualVideo() {
+        _secondaryPlayer?.let {
+            try { it.release() } catch (_: Exception) {}
+        }
+        _secondaryPlayer = null
+        val vol = if (uiState.value.muted) 0f else uiState.value.playerVolume
+        player.volume = vol
+        snapshot.update { it.copy(dualVideo = null, dualAudioFocus = 0) }
+    }
+
+    fun toggleDualSync() {
+        snapshot.update { it.copy(dualSyncEnabled = !it.dualSyncEnabled) }
+    }
+
+    fun cycleDualAudioFocus() {
+        val next = (snapshot.value.dualAudioFocus + 1) % 3
+        snapshot.update { it.copy(dualAudioFocus = next) }
+        applyDualAudioFocus(next)
+    }
+
+    private fun applyDualAudioFocus(mode: Int) {
+        val baseVol = if (uiState.value.muted) 0f else uiState.value.playerVolume
+        when (mode) {
+            0 -> {
+                player.volume = baseVol
+                _secondaryPlayer?.volume = 0f
+            }
+            1 -> {
+                player.volume = 0f
+                _secondaryPlayer?.volume = baseVol
+            }
+            else -> {
+                player.volume = baseVol * 0.8f
+                _secondaryPlayer?.volume = baseVol * 0.8f
+            }
+        }
     }
 
     fun beginTemporarySpeedBoost() {
@@ -706,15 +918,15 @@ class PlayerViewModel(
         }
     }
 
-    private fun applyLanguagePreferences(prefs: PlayerPreferences) {
+    private fun applyLanguagePreferences(audioLang: String, subtitleLang: String) {
         val builder = player.trackSelectionParameters.buildUpon()
-        if (prefs.preferredAudioLang.isNotBlank()) {
-            builder.setPreferredAudioLanguage(prefs.preferredAudioLang)
+        if (audioLang.isNotBlank()) {
+            builder.setPreferredAudioLanguage(audioLang)
         } else {
             builder.setPreferredAudioLanguage(null)
         }
-        if (prefs.preferredSubtitleLang.isNotBlank()) {
-            builder.setPreferredTextLanguage(prefs.preferredSubtitleLang)
+        if (subtitleLang.isNotBlank()) {
+            builder.setPreferredTextLanguage(subtitleLang)
         } else {
             builder.setPreferredTextLanguage(null)
         }
@@ -1150,20 +1362,24 @@ class PlayerViewModel(
         }
         return if (player.isPlaying) {
             player.pause()
+            if (snapshot.value.dualSyncEnabled) _secondaryPlayer?.pause()
             false
         } else {
             if (player.playbackState == Player.STATE_ENDED) {
                 player.seekTo(0L)
             }
             player.play()
+            if (snapshot.value.dualSyncEnabled) _secondaryPlayer?.play()
             true
         }
     }
 
     fun pausePlayback() {
+        if (handedOffToMiniPlayer) return
         if (player.isPlaying) {
             player.pause()
         }
+        if (snapshot.value.dualSyncEnabled) _secondaryPlayer?.pause()
         persistCurrentProgress()
     }
 
@@ -1172,6 +1388,12 @@ class PlayerViewModel(
         val duration = player.duration.coerceAtLeast(0L)
         val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
         player.seekTo(target)
+        if (snapshot.value.dualSyncEnabled) {
+            _secondaryPlayer?.let { sec ->
+                val secDur = sec.duration.coerceAtLeast(0L)
+                sec.seekTo(if (secDur > 0L) target.coerceIn(0L, secDur) else target)
+            }
+        }
         if (castController.isCasting.value) {
             castController.syncSeek(target)
         }
@@ -1356,7 +1578,8 @@ class PlayerViewModel(
             preBoostSpeed = prefs.playbackSpeed
             audioEnhancer.setBoostPercent(prefs.audioBoostPercent)
             equalizerController.applyPreset(prefs.eqPreset)
-            applyLanguagePreferences(prefs)
+            applyLanguagePreferences(prefs.preferredAudioLang, prefs.preferredSubtitleLang)
+            player.skipSilenceEnabled = prefs.skipSilenceEnabled
             player.volume = if (prefs.muted) 0f else prefs.volume
             player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         }
@@ -1462,10 +1685,14 @@ class PlayerViewModel(
         audioEnhancer.release()
         equalizerController.release()
         seekPreviewExtractor.release()
+        filmstripExtractor.release()
         ambientGlowSampler.release()
         castController.stopDiscovery()
-        player.removeListener(playerListener)
-        player.release()
+        closeDualVideo()
+        if (!handedOffToMiniPlayer) {
+            player.removeListener(playerListener)
+            player.release()
+        }
         super.onCleared()
     }
 

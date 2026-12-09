@@ -34,11 +34,16 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Equalizer
+import androidx.compose.material.icons.rounded.Flip
+import androidx.compose.material.icons.rounded.FolderSpecial
+import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Repeat
+import androidx.compose.material.icons.rounded.Rotate90DegreesCw
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Splitscreen
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +86,8 @@ import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.SleepTimerMode
 import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoFormats
+import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.model.VideoTransformState
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -95,6 +102,14 @@ fun PlayerToolsSheet(
     eqBands: List<EqualizerBandState>,
     pictureConfig: PictureFilterConfig,
     bookmarks: List<VideoBookmark>,
+    skipSilenceEnabled: Boolean = false,
+    filmstripScrubEnabled: Boolean = true,
+    videoTransform: VideoTransformState = VideoTransformState(),
+    hasFolderProfile: Boolean = false,
+    dualVideo: VideoItem? = null,
+    dualSyncEnabled: Boolean = true,
+    dualAudioFocus: Int = 0,
+    queueVideos: List<VideoItem> = emptyList(),
     backgroundAudioEnabled: Boolean,
     sleepTimerMode: SleepTimerMode,
     sleepTimerRemainingMs: Long?,
@@ -105,6 +120,18 @@ fun PlayerToolsSheet(
     onAddBookmark: (String) -> Unit,
     onJumpToBookmark: (VideoBookmark) -> Unit,
     onDeleteBookmark: (String) -> Unit,
+    onRotateClockwise: () -> Unit = {},
+    onToggleFlipH: () -> Unit = {},
+    onToggleFlipV: () -> Unit = {},
+    onResetTransform: () -> Unit = {},
+    onToggleSkipSilence: (Boolean) -> Unit = {},
+    onToggleFilmstripScrub: (Boolean) -> Unit = {},
+    onSaveFolderProfile: () -> Unit = {},
+    onClearFolderProfile: () -> Unit = {},
+    onOpenDualVideo: (VideoItem) -> Unit = {},
+    onCloseDualVideo: () -> Unit = {},
+    onToggleDualSync: () -> Unit = {},
+    onCycleDualAudioFocus: () -> Unit = {},
     onSetPointA: () -> Unit,
     onSetPointB: () -> Unit,
     onClearAbLoop: () -> Unit,
@@ -124,6 +151,7 @@ fun PlayerToolsSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var bookmarkDraftLabel by remember { mutableStateOf("") }
+    var showDualPicker by remember { mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -186,6 +214,226 @@ fun PlayerToolsSheet(
                         Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
                         Text("Capture", maxLines = 1)
+                    }
+                }
+            }
+
+            item {
+                ToolSectionHeader(icon = Icons.Rounded.Rotate90DegreesCw, title = "ROTATION, MIRROR & DUAL VIEW")
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onRotateClockwise,
+                                modifier = Modifier.weight(1f),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Icon(Icons.Rounded.Rotate90DegreesCw, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("${videoTransform.rotationDegrees}°", maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = onToggleFlipH,
+                                modifier = Modifier.weight(1f),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Icon(Icons.Rounded.Flip, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Flip H", maxLines = 1)
+                            }
+                            FilledTonalButton(
+                                onClick = onToggleFlipV,
+                                modifier = Modifier.weight(1f),
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                            ) {
+                                Text("Flip V", maxLines = 1)
+                            }
+                            if (!videoTransform.isDefault) {
+                                TextButton(onClick = onResetTransform) {
+                                    Text("Reset")
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+                        if (dualVideo != null) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(
+                                    text = "Dual video: ${dualVideo.title}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    val audioLabel = when (dualAudioFocus) {
+                                        0 -> "Audio: Left"
+                                        1 -> "Audio: Right"
+                                        else -> "Audio: Both"
+                                    }
+                                    FilledTonalButton(
+                                        onClick = onCycleDualAudioFocus,
+                                        modifier = Modifier.weight(1f),
+                                        shape = CircleShape,
+                                    ) {
+                                        Text(audioLabel, maxLines = 1)
+                                    }
+                                    FilterChip(
+                                        selected = dualSyncEnabled,
+                                        onClick = onToggleDualSync,
+                                        label = { Text("Sync") },
+                                    )
+                                    OutlinedButton(
+                                        onClick = onCloseDualVideo,
+                                        shape = CircleShape,
+                                    ) {
+                                        Text("Close")
+                                    }
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Side-by-side dual video", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "Play two videos simultaneously with audio focus",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { showDualPicker = !showDualPicker },
+                                    shape = CircleShape,
+                                ) {
+                                    Icon(Icons.Rounded.Splitscreen, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Compare")
+                                }
+                            }
+                            if (showDualPicker) {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    queueVideos.take(8).forEach { candidate ->
+                                        Surface(
+                                            shape = MaterialTheme.shapes.small,
+                                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(MaterialTheme.shapes.small)
+                                                .clickable {
+                                                    onOpenDualVideo(candidate)
+                                                    showDualPicker = false
+                                                    onDismiss()
+                                                },
+                                        ) {
+                                            Text(
+                                                text = candidate.title,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                ToolSectionHeader(icon = Icons.Rounded.GraphicEq, title = "SMART PLAYBACK & FOLDER PROFILE")
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Skip silence", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Automatically fast-forward dead air & pauses",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = skipSilenceEnabled, onCheckedChange = onToggleSkipSilence)
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("5-frame filmstrip scrubber", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Show storyboard strip while scrubbing timeline",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(checked = filmstripScrubEnabled, onCheckedChange = onToggleFilmstripScrub)
+                        }
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FilledTonalButton(
+                                onClick = onSaveFolderProfile,
+                                modifier = Modifier.weight(1f),
+                                shape = CircleShape,
+                            ) {
+                                Icon(Icons.Rounded.FolderSpecial, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (hasFolderProfile) "Update folder profile" else "Save folder profile", maxLines = 1)
+                            }
+                            if (hasFolderProfile) {
+                                OutlinedButton(
+                                    onClick = onClearFolderProfile,
+                                    shape = CircleShape,
+                                ) {
+                                    Text("Clear")
+                                }
+                            }
+                        }
                     }
                 }
             }

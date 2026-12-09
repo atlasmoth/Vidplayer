@@ -64,6 +64,7 @@ import androidx.compose.material.icons.rounded.FastRewind
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
@@ -151,6 +152,7 @@ import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.SleepTimerMode
 import ebuka.vidplayer.core.model.VideoFormats
+import ebuka.vidplayer.core.player.FilmstripFrame
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -546,11 +548,17 @@ fun PlayerScreen(
                     isSliderScrubbing = false
                 },
                 onBack = onBack,
+                onMinimizeToMiniPlayer = {
+                    if (viewModel.minimizeToMiniPlayer()) {
+                        onBack()
+                    }
+                },
                 onEnterPip = enterPip,
                 onOpenTracks = { trackSheetOpen = true },
                 onOpenTools = { toolsSheetOpen = true },
                 onOpenCast = { castSheetOpen = true },
                 isInPip = isInPip,
+                isTabletopMode = metrics.isTabletopMode,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -663,6 +671,14 @@ fun PlayerScreen(
                 eqBands = state.eqBands,
                 pictureConfig = state.pictureConfig,
                 bookmarks = state.bookmarks,
+                skipSilenceEnabled = state.skipSilenceEnabled,
+                filmstripScrubEnabled = state.filmstripScrubEnabled,
+                videoTransform = state.videoTransform,
+                hasFolderProfile = state.hasFolderProfile,
+                dualVideo = state.dualVideo,
+                dualSyncEnabled = state.dualSyncEnabled,
+                dualAudioFocus = state.dualAudioFocus,
+                queueVideos = state.queueVideos,
                 backgroundAudioEnabled = state.backgroundAudioEnabled,
                 sleepTimerMode = state.sleepTimerMode,
                 sleepTimerRemainingMs = state.sleepTimerRemainingMs,
@@ -673,6 +689,18 @@ fun PlayerScreen(
                 onAddBookmark = viewModel::addCurrentBookmark,
                 onJumpToBookmark = viewModel::jumpToBookmark,
                 onDeleteBookmark = viewModel::deleteBookmark,
+                onRotateClockwise = viewModel::rotateVideoClockwise,
+                onToggleFlipH = viewModel::toggleFlipHorizontal,
+                onToggleFlipV = viewModel::toggleFlipVertical,
+                onResetTransform = viewModel::resetVideoTransform,
+                onToggleSkipSilence = viewModel::setSkipSilenceEnabled,
+                onToggleFilmstripScrub = viewModel::setFilmstripScrubEnabled,
+                onSaveFolderProfile = viewModel::saveCurrentFolderProfile,
+                onClearFolderProfile = viewModel::clearCurrentFolderProfile,
+                onOpenDualVideo = viewModel::openDualVideo,
+                onCloseDualVideo = viewModel::closeDualVideo,
+                onToggleDualSync = viewModel::toggleDualSync,
+                onCycleDualAudioFocus = viewModel::cycleDualAudioFocus,
                 onSetPointA = viewModel::setAbPointA,
                 onSetPointB = viewModel::setAbPointB,
                 onClearAbLoop = viewModel::clearAbLoop,
@@ -742,11 +770,13 @@ private fun VideoStage(
     onSliderScrubChange: (Long) -> Unit,
     onSliderScrubFinish: () -> Unit,
     onBack: () -> Unit,
+    onMinimizeToMiniPlayer: () -> Unit,
     onEnterPip: () -> Unit,
     onOpenTracks: () -> Unit,
     onOpenTools: () -> Unit,
     onOpenCast: () -> Unit,
     isInPip: Boolean,
+    isTabletopMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val isFullscreen = state.displayMode == PlayerDisplayMode.FULLSCREEN
@@ -816,19 +846,123 @@ private fun VideoStage(
             )
         }
 
-        ContentFrame(
-            player = viewModel.player,
-            contentScale = contentScale,
-            modifier = Modifier
-                .fillMaxSize()
-                .graphicsLayer {
-                    scaleX = videoZoom
-                    scaleY = videoZoom
-                    translationX = videoPanX
-                    translationY = videoPanY
-                    renderEffect = videoRenderEffect
-                },
-        )
+        val flipH = if (state.videoTransform.flipHorizontal) -1f else 1f
+        val flipV = if (state.videoTransform.flipVertical) -1f else 1f
+        val rotationDeg = state.videoTransform.rotationDegrees.toFloat()
+
+        val secondaryPlayer = viewModel.secondaryPlayer
+        val dualVideo = state.dualVideo
+
+        if (isTabletopMode && !isInPip && dualVideo == null) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .clipToBounds(),
+                ) {
+                    ContentFrame(
+                        player = viewModel.player,
+                        contentScale = contentScale,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = videoZoom * flipH
+                                scaleY = videoZoom * flipV
+                                rotationZ = rotationDeg
+                                translationX = videoPanX
+                                translationY = videoPanY
+                                renderEffect = videoRenderEffect
+                            },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .background(Color(0xFF070C12)),
+                )
+            }
+        } else if (dualVideo != null && secondaryPlayer != null && !isInPip) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clipToBounds(),
+                ) {
+                    ContentFrame(
+                        player = viewModel.player,
+                        contentScale = contentScale,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer {
+                                scaleX = videoZoom * flipH
+                                scaleY = videoZoom * flipV
+                                rotationZ = rotationDeg
+                                translationX = videoPanX
+                                translationY = videoPanY
+                                renderEffect = videoRenderEffect
+                            },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clipToBounds(),
+                ) {
+                    ContentFrame(
+                        player = secondaryPlayer,
+                        contentScale = contentScale,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Surface(
+                        onClick = viewModel::closeDualVideo,
+                        shape = CircleShape,
+                        color = Color(0xBB0D141C),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .statusBarsPadding()
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = dualVideo.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.width(120.dp),
+                            )
+                            Icon(Icons.Rounded.Close, contentDescription = "Close dual video", modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+            }
+        } else {
+            ContentFrame(
+                player = viewModel.player,
+                contentScale = contentScale,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = videoZoom * flipH
+                        scaleY = videoZoom * flipV
+                        rotationZ = rotationDeg
+                        translationX = videoPanX
+                        translationY = videoPanY
+                        renderEffect = videoRenderEffect
+                    },
+            )
+        }
 
         if (state.isCasting && state.castDeviceName != null && !isInPip) {
             Box(
@@ -1045,6 +1179,9 @@ private fun VideoStage(
                                 tint = if (state.isCasting) MaterialTheme.colorScheme.primary else Color.Unspecified,
                             )
                         }
+                        FilledTonalIconButton(onClick = onMinimizeToMiniPlayer) {
+                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Mini player")
+                        }
                         FilledTonalIconButton(onClick = onEnterPip) {
                             Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP")
                         }
@@ -1163,11 +1300,19 @@ private fun VideoStage(
                             modifier = Modifier.fillMaxWidth(),
                             contentAlignment = Alignment.Center,
                         ) {
-                            SeekPreviewThumbnailCard(
-                                bitmap = state.seekPreviewBitmap,
-                                positionMs = previewTargetMs,
-                                chapterTitle = findChapterTitle(state.chapters, previewTargetMs),
-                            )
+                            if (state.filmstripScrubEnabled && state.filmstripFrames.isNotEmpty()) {
+                                FilmstripScrubberCard(
+                                    frames = state.filmstripFrames,
+                                    positionMs = previewTargetMs,
+                                    chapterTitle = findChapterTitle(state.chapters, previewTargetMs),
+                                )
+                            } else {
+                                SeekPreviewThumbnailCard(
+                                    bitmap = state.seekPreviewBitmap,
+                                    positionMs = previewTargetMs,
+                                    chapterTitle = findChapterTitle(state.chapters, previewTargetMs),
+                                )
+                            }
                         }
                     }
 
@@ -1288,6 +1433,9 @@ private fun VideoStage(
                             state.audioOffsetMs != 0L ||
                             state.eqPreset != EqualizerPreset.OFF ||
                             !state.pictureConfig.isDefault ||
+                            !state.videoTransform.isDefault ||
+                            state.skipSilenceEnabled ||
+                            state.dualVideo != null ||
                             state.bookmarks.isNotEmpty() ||
                             state.backgroundAudioEnabled ||
                             state.sleepTimerMode != SleepTimerMode.OFF ||
@@ -1410,7 +1558,13 @@ private fun VideoStage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (state.seekPreviewBitmap != null) {
+                    if (state.filmstripScrubEnabled && state.filmstripFrames.isNotEmpty()) {
+                        FilmstripScrubberCard(
+                            frames = state.filmstripFrames,
+                            positionMs = hud.targetMs,
+                            chapterTitle = findChapterTitle(state.chapters, hud.targetMs),
+                        )
+                    } else if (state.seekPreviewBitmap != null) {
                         SeekPreviewThumbnailCard(
                             bitmap = state.seekPreviewBitmap,
                             positionMs = hud.targetMs,
@@ -1501,6 +1655,77 @@ private fun VideoStage(
                     onSecondaryAction = onBack,
                     isError = true,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilmstripScrubberCard(
+    frames: List<FilmstripFrame>,
+    positionMs: Long,
+    chapterTitle: String?,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = Color(0xEB0A1118),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+        shadowElevation = 10.dp,
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                frames.forEach { frame ->
+                    val widthDp = if (frame.isCenter) 136.dp else 88.dp
+                    val borderColor = if (frame.isCenter) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        Color.White.copy(alpha = 0.14f)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(if (frame.isCenter) 10.dp else 7.dp),
+                        border = BorderStroke(if (frame.isCenter) 2.dp else 1.dp, borderColor),
+                        color = Color(0xFF141E28),
+                        modifier = Modifier
+                            .width(widthDp)
+                            .aspectRatio(16f / 9f),
+                    ) {
+                        val bmp = frame.bitmap
+                        if (bmp != null && !bmp.isRecycled) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    }
+                }
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = VideoFormats.formatDurationMs(positionMs),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                )
+                if (!chapterTitle.isNullOrBlank()) {
+                    Text(
+                        text = "· $chapterTitle",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.78f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
