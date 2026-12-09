@@ -1,0 +1,3 @@
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+-keep class ebuka.vidplayer.core.model.** { *; }
+-keep class ebuka.vidplayer.feature.**.api.** { *; }
