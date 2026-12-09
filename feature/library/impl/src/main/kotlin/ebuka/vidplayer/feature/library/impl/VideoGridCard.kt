@@ -19,8 +19,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -30,6 +33,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -51,6 +56,9 @@ import coil3.compose.AsyncImage
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.player.PreviewState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
@@ -62,6 +70,8 @@ fun VideoGridCard(
     previewPlayer: Player?,
     previewState: PreviewState,
     onOpen: () -> Unit,
+    onInspect: () -> Unit = {},
+    onToggleFavorite: () -> Unit = {},
     onRequestThumbnail: () -> Unit,
     onStartPreview: () -> Unit,
     onStopPreview: () -> Unit,
@@ -71,6 +81,9 @@ fun VideoGridCard(
     modifier: Modifier = Modifier,
 ) {
     val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestIsPreviewing by rememberUpdatedState(isPreviewing)
+    val latestPreviewDuration by rememberUpdatedState(previewState.durationMs)
     val hue = remember(video.id) { VideoFormats.hueForId(video.id) }
     val posterGradient = remember(hue) {
         Brush.linearGradient(
@@ -103,18 +116,38 @@ fun VideoGridCard(
         modifier = modifier
             .fillMaxWidth()
             .pointerInput(video.id) {
+                var hoverJob: Job? = null
+                var hoverActive = false
+                var lastHoverScrubWallMs = 0L
                 awaitPointerEventScope {
-                    var hoverEntered = false
                     while (true) {
                         val event = awaitPointerEvent()
                         when (event.type) {
                             PointerEventType.Enter -> {
-                                hoverEntered = true
-                                onStartPreview()
+                                hoverJob?.cancel()
+                                hoverJob = scope.launch {
+                                    delay(180L)
+                                    hoverActive = true
+                                    onStartPreview()
+                                }
+                            }
+                            PointerEventType.Move -> {
+                                if (hoverActive && latestIsPreviewing) {
+                                    val dur = latestPreviewDuration
+                                    val now = System.currentTimeMillis()
+                                    if (dur > 0L && now - lastHoverScrubWallMs >= 95L) {
+                                        val posX = event.changes.firstOrNull()?.position?.x ?: continue
+                                        val ratio = (posX / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                        lastHoverScrubWallMs = now
+                                        onScrubPreview((ratio * dur).toLong())
+                                    }
+                                }
                             }
                             PointerEventType.Exit -> {
-                                if (hoverEntered) {
-                                    hoverEntered = false
+                                hoverJob?.cancel()
+                                hoverJob = null
+                                if (hoverActive) {
+                                    hoverActive = false
                                     onStopPreview()
                                 }
                             }
@@ -173,6 +206,26 @@ fun VideoGridCard(
                         surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
                         modifier = Modifier.fillMaxSize(),
                     )
+                }
+
+                if (video.isFavorite && !showLiveVideo) {
+                    Surface(
+                        onClick = onToggleFavorite,
+                        shape = CircleShape,
+                        color = Color(0xB805080C),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = "Favorite",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .padding(5.dp)
+                                .size(14.dp),
+                        )
+                    }
                 }
 
                 Row(
@@ -283,28 +336,44 @@ fun VideoGridCard(
                 }
             }
 
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.Top,
             ) {
-                Text(
-                    text = video.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    minLines = 2,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val dateText = remember(video.createdAtMs) { VideoFormats.formatDate(video.createdAtMs) }
-                if (dateText.isNotEmpty()) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
-                        text = dateText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
+                        text = video.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        minLines = 2,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
+                    )
+                    val dateText = remember(video.createdAtMs) { VideoFormats.formatDate(video.createdAtMs) }
+                    if (dateText.isNotEmpty()) {
+                        Text(
+                            text = dateText,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onInspect,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Video options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
                     )
                 }
             }
