@@ -3,13 +3,20 @@ package ebuka.vidplayer.core.data.repository
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.DocumentsContract
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
+import ebuka.vidplayer.core.data.local.db.BookmarkDao
 import ebuka.vidplayer.core.data.local.db.MediaSourceDao
 import ebuka.vidplayer.core.data.local.db.PlaybackProgressDao
 import ebuka.vidplayer.core.data.local.db.PlaybackProgressEntity
+import ebuka.vidplayer.core.data.local.db.PlaylistDao
+import ebuka.vidplayer.core.data.local.db.PlaylistEntity
+import ebuka.vidplayer.core.data.local.db.PlaylistVideoCrossRef
+import ebuka.vidplayer.core.data.local.db.VideoBookmarkEntity
 import ebuka.vidplayer.core.data.local.db.VideoDao
 import ebuka.vidplayer.core.data.local.db.toEntity
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
+import ebuka.vidplayer.core.data.network.SmbWebDavScanner
 import ebuka.vidplayer.core.data.network.VidsApiClient
 import ebuka.vidplayer.core.data.saf.SafVideoScanner
 import ebuka.vidplayer.core.data.saf.SourceUnavailableException
@@ -17,9 +24,13 @@ import ebuka.vidplayer.core.data.thumbnails.ThumbnailGenerator
 import ebuka.vidplayer.core.data.work.WorkScheduler
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
+import ebuka.vidplayer.core.model.NetworkCredentials
 import ebuka.vidplayer.core.model.PlaybackProgress
+import ebuka.vidplayer.core.model.PlaylistItem
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
+import ebuka.vidplayer.core.model.VideoBookmark
+import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,18 +46,26 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.util.UUID
 
 class LibraryRepository(
     private val context: Context,
     private val sourceDao: MediaSourceDao,
     private val videoDao: VideoDao,
     private val progressDao: PlaybackProgressDao,
+    private val playlistDao: PlaylistDao,
+    private val bookmarkDao: BookmarkDao,
     private val safScanner: SafVideoScanner,
     private val filesystemScanner: FilesystemVideoScanner,
     private val vidsApiClient: VidsApiClient,
+    private val smbWebDavScanner: SmbWebDavScanner,
     private val thumbnailGenerator: ThumbnailGenerator,
     private val workScheduler: WorkScheduler,
     private val preferencesRepository: PreferencesRepository,
+    private val json: Json,
 ) {
 
     private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -80,6 +99,103 @@ class LibraryRepository(
             }
             sortVideos(filtered, sortField, sortDirection)
         }
+
+    fun observeContinueWatching(limit: Int = 20): Flow<List<VideoItem>> =
+        videoDao.observeContinueWatching(limit).map { list -> list.map { it.toDomain() } }
+
+    fun observeFavorites(
+        query: String = "",
+        sortField: SortField = SortField.LAST_VIEWED,
+        sortDirection: SortDirection = SortDirection.DESC,
+    ): Flow<List<VideoItem>> =
+        videoDao.observeFavorites().map { entities ->
+            val trimmed = query.trim()
+            val filtered = if (trimmed.isEmpty()) {
+                entities.map { it.toDomain() }
+            } else {
+                entities.filter {
+                    it.title.contains(trimmed, ignoreCase = true) ||
+                        it.fileName.contains(trimmed, ignoreCase = true)
+                }.map { it.toDomain() }
+            }
+            sortVideos(filtered, sortField, sortDirection)
+        }
+
+    fun observePlaylists(): Flow<List<PlaylistItem>> =
+        playlistDao.observePlaylists().map { list -> list.map { it.toDomain() } }
+
+    fun observePlaylistVideos(playlistId: String): Flow<List<VideoItem>> =
+        playlistDao.observeVideosForPlaylist(playlistId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun createPlaylist(name: String): PlaylistItem = withContext(Dispatchers.IO) {
+        val clean = name.trim().ifBlank { "Playlist" }
+        val entity = PlaylistEntity(
+            id = "pl_${UUID.randomUUID().toString().take(12)}",
+            name = clean,
+            updatedAtMs = System.currentTimeMillis(),
+        )
+        playlistDao.upsertPlaylist(entity)
+        PlaylistItem(id = entity.id, name = entity.name, videoCount = 0, updatedAtMs = entity.updatedAtMs)
+    }
+
+    suspend fun addVideoToPlaylist(playlistId: String, videoId: String) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        playlistDao.addVideo(PlaylistVideoCrossRef(playlistId, videoId, now))
+        playlistDao.touchPlaylist(playlistId, now)
+    }
+
+    suspend fun removeVideoFromPlaylist(playlistId: String, videoId: String) = withContext(Dispatchers.IO) {
+        playlistDao.removeVideo(playlistId, videoId)
+        playlistDao.touchPlaylist(playlistId, System.currentTimeMillis())
+    }
+
+    suspend fun deletePlaylist(playlistId: String) = withContext(Dispatchers.IO) {
+        playlistDao.clearPlaylistVideos(playlistId)
+        playlistDao.deletePlaylist(playlistId)
+    }
+
+    suspend fun toggleFavorite(videoId: String): Boolean = withContext(Dispatchers.IO) {
+        val current = videoDao.getById(videoId)?.isFavorite ?: false
+        val next = !current
+        videoDao.updateFavorite(videoId, next)
+        next
+    }
+
+    fun observeBookmarks(videoId: String): Flow<List<VideoBookmark>> =
+        bookmarkDao.observeForVideo(videoId).map { list -> list.map { it.toDomain() } }
+
+    suspend fun addBookmark(videoId: String, positionMs: Long, label: String): VideoBookmark =
+        withContext(Dispatchers.IO) {
+            val clean = label.trim().ifBlank { "Bookmark ${VideoFormats.formatDurationMs(positionMs)}" }
+            val entity = VideoBookmarkEntity(
+                id = "bm_${UUID.randomUUID().toString().take(12)}",
+                videoId = videoId,
+                positionMs = positionMs.coerceAtLeast(0L),
+                label = clean,
+                createdAtMs = System.currentTimeMillis(),
+            )
+            bookmarkDao.upsert(entity)
+            entity.toDomain()
+        }
+
+    suspend fun deleteBookmark(bookmarkId: String) = withContext(Dispatchers.IO) {
+        bookmarkDao.deleteById(bookmarkId)
+    }
+
+    suspend fun setSourceLocked(sourceId: String, locked: Boolean) = withContext(Dispatchers.IO) {
+        sourceDao.updateLocked(sourceId, locked)
+    }
+
+    suspend fun getAllNetworkCredentials(): Map<String, NetworkCredentials> = withContext(Dispatchers.IO) {
+        val result = HashMap<String, NetworkCredentials>()
+        for (entity in sourceDao.getAll()) {
+            val rawCreds = entity.credentialsJson ?: continue
+            val host = Uri.parse(entity.uri).host?.lowercase() ?: continue
+            val creds = runCatching { json.decodeFromString<NetworkCredentials>(rawCreds) }.getOrNull() ?: continue
+            result[host] = creds
+        }
+        result
+    }
 
     suspend fun getVideoById(videoId: String): VideoItem? =
         videoDao.getById(videoId)?.toDomain()
@@ -122,6 +238,51 @@ class LibraryRepository(
         videoDao.updateLastViewed(videoId, System.currentTimeMillis())
     }
 
+    suspend fun renameVideo(video: VideoItem, newTitle: String): Result<VideoItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanTitle = newTitle.trim()
+            require(cleanTitle.isNotEmpty()) { "Name cannot be empty" }
+            val ext = video.extension.ifBlank { video.fileName.substringAfterLast('.', "") }
+            val newFileName = if (ext.isNotBlank()) "$cleanTitle.$ext" else cleanTitle
+            val parsed = Uri.parse(video.uri)
+            val updatedUri = when (parsed.scheme) {
+                "file" -> {
+                    val srcFile = parsed.path?.let(::File) ?: error("Invalid file path")
+                    val dstFile = File(srcFile.parentFile, newFileName)
+                    if (!srcFile.renameTo(dstFile)) error("Could not rename file on storage")
+                    Uri.fromFile(dstFile).toString()
+                }
+                "content" -> {
+                    val renamed = DocumentsContract.renameDocument(context.contentResolver, parsed, newFileName)
+                        ?: error("Storage provider does not allow renaming")
+                    renamed.toString()
+                }
+                else -> error("Remote videos cannot be renamed")
+            }
+            videoDao.updateRenamed(video.id, cleanTitle, newFileName, updatedUri)
+            video.copy(title = cleanTitle, fileName = newFileName, uri = updatedUri)
+        }
+    }
+
+    suspend fun deleteVideo(video: VideoItem): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val parsed = Uri.parse(video.uri)
+            when (parsed.scheme) {
+                "file" -> {
+                    val file = parsed.path?.let(::File) ?: error("Invalid file path")
+                    if (file.exists() && !file.delete()) error("Could not delete file")
+                }
+                "content" -> {
+                    val deleted = DocumentsContract.deleteDocument(context.contentResolver, parsed)
+                    if (!deleted) error("Could not delete document")
+                }
+                else -> error("Remote videos cannot be deleted")
+            }
+            videoDao.deleteById(video.id)
+            progressDao.delete(video.id)
+        }
+    }
+
     suspend fun addFilesystemFolder(
         path: String,
         displayName: String? = null,
@@ -154,8 +315,9 @@ class LibraryRepository(
     ): Result<MediaSource> = withContext(Dispatchers.IO) {
         runCatching {
             val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION
-            runCatching {
+            try {
                 context.contentResolver.takePersistableUriPermission(treeUri, flags)
+            } catch (_: Exception) {
             }
             val uriStr = treeUri.toString()
             val source = MediaSource(
@@ -203,14 +365,94 @@ class LibraryRepository(
         }
     }
 
+    suspend fun addSmbSource(
+        host: String,
+        share: String,
+        subPath: String = "",
+        displayName: String? = null,
+        credentials: NetworkCredentials = NetworkCredentials(),
+    ): Result<MediaSource> = withContext(Dispatchers.IO) {
+        runCatching {
+            val cleanHost = host.trim().removePrefix("smb://").trim('/')
+            val cleanShare = share.trim().trim('/')
+            require(cleanHost.isNotEmpty() && cleanShare.isNotEmpty()) { "Host and share name are required" }
+            val cleanSub = subPath.trim().trim('/')
+            val uriStr = buildString {
+                append("smb://")
+                append(cleanHost)
+                append('/')
+                append(cleanShare)
+                if (cleanSub.isNotEmpty()) {
+                    append('/')
+                    append(cleanSub)
+                }
+            }
+            val name = displayName?.trim().takeIf { !it.isNullOrEmpty() } ?: "$cleanShare ($cleanHost)"
+            val credsJson = if (credentials.username.isNotBlank()) json.encodeToString(credentials) else null
+            val source = MediaSource(
+                id = SafVideoScanner.stableSourceId(uriStr),
+                name = name,
+                uri = uriStr,
+                type = MediaSourceType.SMB_SHARE,
+                includeSubfolders = true,
+                isAvailable = true,
+                videoCount = 0,
+                lastSyncedAtMs = System.currentTimeMillis(),
+            )
+            sourceDao.upsert(source.toEntity(credentialsJson = credsJson))
+            preferencesRepository.setActiveSourceId(source.id)
+            syncSource(source.id).getOrThrow()
+            sourceDao.getById(source.id)?.toDomain() ?: source
+        }
+    }
+
+    suspend fun addWebDavSource(
+        rawUrl: String,
+        displayName: String? = null,
+        credentials: NetworkCredentials = NetworkCredentials(),
+    ): Result<MediaSource> = withContext(Dispatchers.IO) {
+        runCatching {
+            val trimmed = rawUrl.trim()
+            require(trimmed.isNotEmpty()) { "WebDAV URL is required" }
+            val withScheme = when {
+                trimmed.startsWith("webdav://", ignoreCase = true) -> trimmed
+                trimmed.startsWith("webdavs://", ignoreCase = true) -> trimmed
+                trimmed.startsWith("https://", ignoreCase = true) -> "webdavs://" + trimmed.removePrefix("https://")
+                trimmed.startsWith("http://", ignoreCase = true) -> "webdav://" + trimmed.removePrefix("http://")
+                else -> "webdav://$trimmed"
+            }.trimEnd('/')
+            val parsed = Uri.parse(withScheme)
+            val name = displayName?.trim().takeIf { !it.isNullOrEmpty() }
+                ?: parsed.lastPathSegment?.takeIf { it.isNotBlank() }
+                ?: parsed.host
+                ?: "WebDAV"
+            val credsJson = if (credentials.username.isNotBlank()) json.encodeToString(credentials) else null
+            val source = MediaSource(
+                id = SafVideoScanner.stableSourceId(withScheme),
+                name = name,
+                uri = withScheme,
+                type = MediaSourceType.WEBDAV_SERVER,
+                includeSubfolders = true,
+                isAvailable = true,
+                videoCount = 0,
+                lastSyncedAtMs = System.currentTimeMillis(),
+            )
+            sourceDao.upsert(source.toEntity(credentialsJson = credsJson))
+            preferencesRepository.setActiveSourceId(source.id)
+            syncSource(source.id).getOrThrow()
+            sourceDao.getById(source.id)?.toDomain() ?: source
+        }
+    }
+
     suspend fun removeSource(sourceId: String) = withContext(Dispatchers.IO) {
         val existing = sourceDao.getById(sourceId)?.toDomain()
         if (existing != null && (existing.type == MediaSourceType.LOCAL_FOLDER || existing.type == MediaSourceType.EXTERNAL_STORAGE)) {
-            runCatching {
+            try {
                 context.contentResolver.releasePersistableUriPermission(
                     Uri.parse(existing.uri),
                     Intent.FLAG_GRANT_READ_URI_PERMISSION,
                 )
+            } catch (_: Exception) {
             }
         }
         videoDao.deleteBySource(sourceId)
@@ -218,14 +460,20 @@ class LibraryRepository(
     }
 
     suspend fun syncSource(sourceId: String): Result<Int> = withContext(Dispatchers.IO) {
-        val source = sourceDao.getById(sourceId)?.toDomain()
+        val sourceEntity = sourceDao.getById(sourceId)
             ?: return@withContext Result.failure(IllegalArgumentException("Unknown source $sourceId"))
+        val source = sourceEntity.toDomain()
+        val creds = sourceEntity.credentialsJson?.let {
+            runCatching { json.decodeFromString<NetworkCredentials>(it) }.getOrNull()
+        }
 
         try {
             val scanned = when (source.type) {
                 MediaSourceType.LOCAL_FOLDER, MediaSourceType.EXTERNAL_STORAGE -> safScanner.scan(source)
                 MediaSourceType.FILESYSTEM_FOLDER -> filesystemScanner.scan(source)
                 MediaSourceType.VIDS_SERVER -> vidsApiClient.fetchAllVideos(source)
+                MediaSourceType.SMB_SHARE -> smbWebDavScanner.scanSmb(source, creds)
+                MediaSourceType.WEBDAV_SERVER -> smbWebDavScanner.scanWebDav(source, creds)
             }
 
             val existingById = videoDao.getForSource(sourceId).associateBy { it.id }
@@ -237,11 +485,13 @@ class LibraryRepository(
                         thumbnailPath = item.thumbnailPath ?: prev.thumbnailPath ?: diskThumb,
                         durationMs = if (item.durationMs > 0L) item.durationMs else prev.durationMs,
                         lastViewedAtMs = prev.lastViewedAtMs,
+                        isFavorite = prev.isFavorite,
                     )
                 } else {
                     item.copy(
                         thumbnailPath = item.thumbnailPath ?: diskThumb,
                         lastViewedAtMs = prev?.lastViewedAtMs ?: 0L,
+                        isFavorite = prev?.isFavorite ?: false,
                     )
                 }
             }
@@ -268,7 +518,7 @@ class LibraryRepository(
                 videoCount = merged.size,
                 syncedAtMs = System.currentTimeMillis(),
             )
-            if (source.type != MediaSourceType.VIDS_SERVER) {
+            if (source.type in setOf(MediaSourceType.LOCAL_FOLDER, MediaSourceType.EXTERNAL_STORAGE, MediaSourceType.FILESYSTEM_FOLDER)) {
                 workScheduler.enqueueThumbnailPreload()
             }
             Result.success(merged.size)
@@ -291,6 +541,8 @@ class LibraryRepository(
         video: VideoItem,
         isBackgroundPreload: Boolean = false,
     ): String? {
+        val scheme = Uri.parse(video.uri).scheme?.lowercase()
+        if (scheme == "smb" || scheme == "webdav" || scheme == "webdavs") return video.thumbnailPath
         val meta = thumbnailGenerator.generateIfNeeded(video, isBackgroundPreload = isBackgroundPreload)
         if (meta.thumbnailPath != video.thumbnailPath || (meta.durationMs > 0L && meta.durationMs != video.durationMs)) {
             enqueueMetaUpdate(video.id, meta.thumbnailPath, meta.durationMs)
