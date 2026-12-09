@@ -65,11 +65,6 @@ val dataModule = module {
             VidplayerDatabase::class.java,
             "vidplayer.db",
         )
-            .addMigrations(
-                VidplayerDatabase.MIGRATION_1_2,
-                VidplayerDatabase.MIGRATION_2_3,
-                VidplayerDatabase.MIGRATION_3_4,
-            )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
