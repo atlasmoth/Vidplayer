@@ -11,5 +11,6 @@ dependencies {
     implementation(projects.feature.library.api)
     implementation(projects.core.designsystem)
     implementation(projects.core.data)
+    implementation(projects.core.player)
     implementation(projects.core.navigation)
 }

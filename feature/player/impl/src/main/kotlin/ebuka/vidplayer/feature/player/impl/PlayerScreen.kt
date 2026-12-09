@@ -15,31 +15,24 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
@@ -65,6 +58,7 @@ import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -81,7 +75,6 @@ import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -95,7 +88,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
@@ -104,8 +96,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -121,6 +113,7 @@ import ebuka.vidplayer.core.designsystem.adaptive.rememberAdaptiveMetrics
 import ebuka.vidplayer.core.designsystem.components.ExpressiveHudPill
 import ebuka.vidplayer.core.designsystem.components.ExpressiveStatusCard
 import ebuka.vidplayer.core.designsystem.components.ExpressiveVerticalGauge
+import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.feature.player.api.PlayerKey
@@ -144,6 +137,11 @@ fun PlayerScreen(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
     val lifecycleOwner = LocalLifecycleOwner.current
+    val configuration = LocalConfiguration.current
+    val isInPip = remember(configuration, activity) {
+        activity?.isInPictureInPictureMode == true
+    }
+
     val queueListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
     var lastAnchoredVideoId by remember { mutableStateOf<String?>(null) }
@@ -160,6 +158,8 @@ fun PlayerScreen(
     var currentVolumeFraction by remember {
         mutableFloatStateOf(readSystemVolumeFraction(audioManager))
     }
+
+    val isFullscreen = state.displayMode == PlayerDisplayMode.FULLSCREEN
 
     LaunchedEffect(key) {
         viewModel.load(key)
@@ -215,9 +215,9 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
+            if (event == Lifecycle.Event.ON_STOP && activity?.isInPictureInPictureMode != true) {
                 viewModel.pausePlayback()
             }
         }
@@ -225,16 +225,22 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    DisposableEffect(activity, state.theaterMode) {
+    DisposableEffect(activity, isFullscreen) {
         val window = activity?.window
         if (window != null) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (state.theaterMode) {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val params = window.attributes
+                params.layoutInDisplayCutoutMode = if (isFullscreen) {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                } else {
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
+                window.attributes = params
             }
         }
         onDispose {
@@ -244,6 +250,10 @@ fun PlayerScreen(
                     .show(WindowInsetsCompat.Type.systemBars())
                 val params = win.attributes
                 params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    params.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                }
                 win.attributes = params
             }
         }
@@ -263,17 +273,21 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler(enabled = state.queueOpen || state.theaterMode) {
+    BackHandler(enabled = state.queueOpen || isFullscreen) {
         when {
             state.queueOpen -> viewModel.closeQueue()
-            state.theaterMode -> viewModel.toggleTheater()
+            isFullscreen -> viewModel.setDisplayMode(PlayerDisplayMode.THEATER)
         }
     }
 
-    val contentScale = when (state.resizeMode) {
-        ResizeMode.FIT -> ContentScale.Fit
-        ResizeMode.FILL -> ContentScale.Crop
-        ResizeMode.ZOOM -> ContentScale.FillBounds
+    val contentScale = if (isFullscreen) {
+        ContentScale.Crop
+    } else {
+        when (state.resizeMode) {
+            ResizeMode.FIT -> ContentScale.Fit
+            ResizeMode.FILL -> ContentScale.Crop
+            ResizeMode.ZOOM -> ContentScale.FillBounds
+        }
     }
 
     val applyBrightness: (Float) -> Unit = { fraction ->
@@ -302,16 +316,20 @@ fun PlayerScreen(
             val params = PictureInPictureParams.Builder()
                 .setAspectRatio(Rational(16, 9))
                 .build()
-            runCatching { activity.enterPictureInPictureMode(params) }
+            try {
+                activity.enterPictureInPictureMode(params)
+            } catch (_: Exception) {
+            }
         }
     }
 
     val seekStepMs = state.seekStepSeconds * 1000L
+    val useDockedSidebar = metrics.dockQueueSidebar && !isFullscreen && !isInPip
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (state.theaterMode) Color.Black else MaterialTheme.colorScheme.background)
+            .background(Color.Black)
             .onPreviewKeyEvent { event ->
                 if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
                 when (event.key) {
@@ -330,8 +348,8 @@ fun PlayerScreen(
                         hudState = GestureHudState.TapAction("+${state.seekStepSeconds}s", isSeekForward = true)
                         true
                     }
-                    Key.T -> {
-                        viewModel.toggleTheater()
+                    Key.T, Key.F -> {
+                        viewModel.toggleDisplayMode()
                         true
                     }
                     Key.Q -> {
@@ -341,7 +359,7 @@ fun PlayerScreen(
                     Key.Escape -> {
                         when {
                             state.queueOpen -> viewModel.closeQueue()
-                            state.theaterMode -> viewModel.toggleTheater()
+                            isFullscreen -> viewModel.setDisplayMode(PlayerDisplayMode.THEATER)
                             else -> onBack()
                         }
                         true
@@ -350,15 +368,13 @@ fun PlayerScreen(
                 }
             },
     ) {
-        val useDockedSidebar = metrics.dockQueueSidebar && !state.theaterMode
-
-        if (state.theaterMode) {
+        Row(modifier = Modifier.fillMaxSize()) {
             VideoStage(
                 state = state,
                 viewModel = viewModel,
                 contentScale = contentScale,
-                controlsVisible = controlsVisible,
-                hudState = hudState,
+                controlsVisible = controlsVisible && !isInPip,
+                hudState = if (isInPip) GestureHudState.None else hudState,
                 isSliderScrubbing = isSliderScrubbing,
                 sliderPositionMs = sliderPositionMs,
                 speedMenuExpanded = speedMenuExpanded,
@@ -400,152 +416,49 @@ fun PlayerScreen(
                 },
                 onBack = onBack,
                 onEnterPip = enterPip,
-                showTopBarInStage = true,
-                modifier = Modifier.fillMaxSize(),
-            )
-        } else {
-            Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = metrics.horizontalPadding, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    .weight(1f)
+                    .fillMaxHeight(),
+            )
+
+            if (useDockedSidebar) {
+                AnimatedVisibility(
+                    visible = state.queueOpen,
+                    enter = slideInHorizontally(
+                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                        initialOffsetX = { it / 2 },
+                    ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
+                    exit = slideOutHorizontally(
+                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                        targetOffsetX = { it / 2 },
+                    ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
                 ) {
-                    NormalModeHeader(
-                        state = state,
-                        onBack = onBack,
-                        onToggleQueue = viewModel::toggleQueue,
-                        onToggleTheater = viewModel::toggleTheater,
-                        onEnterPip = enterPip,
+                    DockedExpressiveQueueSidebar(
+                        activeVideo = state.activeVideo,
+                        queueVideos = state.queueVideos,
+                        queueQuery = state.queueQuery,
+                        progressMap = state.progressMap,
+                        previewState = state.previewState,
+                        previewPlayer = viewModel.previewPlayer,
+                        listState = queueListState,
+                        width = metrics.queueSidebarWidth,
+                        onQueryChange = viewModel::onQueueQueryChange,
+                        onSelectVideo = viewModel::selectVideo,
+                        onEnsureThumbnail = viewModel::ensureThumbnail,
+                        onStartPreview = viewModel::startQueuePreview,
+                        onStopPreview = viewModel::stopQueuePreview,
+                        onBeginPreviewScrub = viewModel::beginQueuePreviewScrub,
+                        onScrubPreview = viewModel::scrubQueuePreview,
+                        onEndPreviewScrub = viewModel::endQueuePreviewScrub,
+                        onLocateActive = locateActiveInQueue,
+                        onClose = viewModel::closeQueue,
+                        modifier = Modifier.padding(top = 12.dp, bottom = 12.dp, end = 12.dp),
                     )
-
-                    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                        val wideLandscape = maxWidth > 700.dp
-                        val stageModifier = if (wideLandscape) {
-                            Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 320.dp, max = 560.dp)
-                                .aspectRatio(16f / 9f, matchHeightConstraintsFirst = true)
-                        } else {
-                            Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.large)
-                                .background(Color.Black),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Box(modifier = stageModifier) {
-                                VideoStage(
-                                    state = state,
-                                    viewModel = viewModel,
-                                    contentScale = contentScale,
-                                    controlsVisible = controlsVisible,
-                                    hudState = hudState,
-                                    isSliderScrubbing = isSliderScrubbing,
-                                    sliderPositionMs = sliderPositionMs,
-                                    speedMenuExpanded = speedMenuExpanded,
-                                    onSpeedMenuExpandedChange = { speedMenuExpanded = it },
-                                    currentBrightnessProvider = { currentBrightness },
-                                    currentVolumeProvider = { readSystemVolumeFraction(audioManager) },
-                                    onSingleTap = { controlsVisible = !controlsVisible },
-                                    onDoubleTapLeft = {
-                                        viewModel.seekBy(-seekStepMs)
-                                        hudState = GestureHudState.TapAction("−${state.seekStepSeconds}s", isSeekForward = false)
-                                    },
-                                    onDoubleTapCenter = {
-                                        val playing = viewModel.togglePlayPause()
-                                        hudState = GestureHudState.TapAction(if (playing) "Play" else "Pause")
-                                    },
-                                    onDoubleTapRight = {
-                                        viewModel.seekBy(seekStepMs)
-                                        hudState = GestureHudState.TapAction("+${state.seekStepSeconds}s", isSeekForward = true)
-                                    },
-                                    onScrubStart = { viewModel.pausePlayback() },
-                                    onScrubUpdate = { target, delta ->
-                                        viewModel.seekTo(target)
-                                        hudState = GestureHudState.Scrub(target, delta)
-                                    },
-                                    onScrubEnd = { wasPlaying ->
-                                        hudState = GestureHudState.None
-                                        if (wasPlaying) viewModel.player.play()
-                                    },
-                                    onBrightnessChange = applyBrightness,
-                                    onVolumeChange = applyVolume,
-                                    onVerticalDragEnd = { hudState = GestureHudState.None },
-                                    onSliderScrubChange = { pos ->
-                                        isSliderScrubbing = true
-                                        sliderPositionMs = pos
-                                    },
-                                    onSliderScrubFinish = {
-                                        viewModel.seekTo(sliderPositionMs)
-                                        isSliderScrubbing = false
-                                    },
-                                    onBack = onBack,
-                                    onEnterPip = enterPip,
-                                    showTopBarInStage = false,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                        }
-                    }
-
-                    NormalModeMetadataFooter(
-                        state = state,
-                        onRestart = viewModel::restartFromBeginning,
-                    )
-                }
-
-                if (useDockedSidebar) {
-                    AnimatedVisibility(
-                        visible = state.queueOpen,
-                        enter = slideInHorizontally(
-                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                            initialOffsetX = { it / 2 },
-                        ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                        exit = slideOutHorizontally(
-                            animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                            targetOffsetX = { it / 2 },
-                        ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-                    ) {
-                        DockedExpressiveQueueSidebar(
-                            activeVideo = state.activeVideo,
-                            queueVideos = state.queueVideos,
-                            queueQuery = state.queueQuery,
-                            progressMap = state.progressMap,
-                            previewState = state.previewState,
-                            previewPlayer = viewModel.previewPlayer,
-                            listState = queueListState,
-                            width = metrics.queueSidebarWidth,
-                            onQueryChange = viewModel::onQueueQueryChange,
-                            onSelectVideo = viewModel::selectVideo,
-                            onEnsureThumbnail = viewModel::ensureThumbnail,
-                            onStartPreview = viewModel::startQueuePreview,
-                            onStopPreview = viewModel::stopQueuePreview,
-                            onBeginPreviewScrub = viewModel::beginQueuePreviewScrub,
-                            onScrubPreview = viewModel::scrubQueuePreview,
-                            onEndPreviewScrub = viewModel::endQueuePreviewScrub,
-                            onLocateActive = locateActiveInQueue,
-                            onClose = viewModel::closeQueue,
-                        )
-                    }
                 }
             }
         }
 
-        if (!useDockedSidebar) {
+        if (!useDockedSidebar && !isInPip) {
             ModalExpressiveQueueSidebar(
                 open = state.queueOpen,
                 activeVideo = state.activeVideo,
@@ -567,123 +480,6 @@ fun PlayerScreen(
                 onLocateActive = locateActiveInQueue,
                 onClose = viewModel::closeQueue,
             )
-        }
-    }
-}
-
-@Composable
-private fun NormalModeHeader(
-    state: PlayerUiState,
-    onBack: () -> Unit,
-    onToggleQueue: () -> Unit,
-    onToggleTheater: () -> Unit,
-    onEnterPip: () -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        FilledTonalIconButton(onClick = onBack) {
-            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to library")
-        }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "NOW PLAYING",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Text(
-                text = state.activeVideo?.title ?: "Loading…",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        FilledTonalIconButton(onClick = onEnterPip) {
-            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "Picture-in-picture")
-        }
-        FilledTonalIconButton(onClick = onToggleTheater) {
-            Icon(Icons.Rounded.Fullscreen, contentDescription = "Theater mode")
-        }
-        FilledIconToggleButton(
-            checked = state.queueOpen,
-            onCheckedChange = { onToggleQueue() },
-        ) {
-            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Toggle queue")
-        }
-    }
-}
-
-@Composable
-private fun NormalModeMetadataFooter(
-    state: PlayerUiState,
-    onRestart: () -> Unit,
-) {
-    val video = state.activeVideo ?: return
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        if (state.resumedFromMs > 0L && state.errorMessage == null) {
-            AssistChip(
-                onClick = onRestart,
-                leadingIcon = {
-                    Icon(
-                        Icons.Rounded.Replay,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                },
-                label = {
-                    Text("Resumed from ${VideoFormats.formatDurationMs(state.resumedFromMs)} · Tap to restart")
-                },
-                shape = CircleShape,
-            )
-        }
-
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (video.sizeBytes > 0L) {
-                        Text(
-                            text = VideoFormats.formatBytes(video.sizeBytes),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (video.createdAtMs > 0L) {
-                        Text(
-                            text = "·  Added ${VideoFormats.formatDate(video.createdAtMs)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                Text(
-                    text = video.fileName,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = "Drag horizontally to scrub · Left edge brightness · Right edge volume · Double-tap sides to seek",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                )
-            }
         }
     }
 }
@@ -716,9 +512,10 @@ private fun VideoStage(
     onSliderScrubFinish: () -> Unit,
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
-    showTopBarInStage: Boolean,
     modifier: Modifier = Modifier,
 ) {
+    val isFullscreen = state.displayMode == PlayerDisplayMode.FULLSCREEN
+
     Box(
         modifier = modifier
             .background(Color.Black)
@@ -781,18 +578,21 @@ private fun VideoStage(
             modifier = Modifier.fillMaxSize(),
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                if (showTopBarInStage) {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xDD000000), Color.Transparent),
+                            ),
+                        )
+                        .statusBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     Row(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .background(
-                                Brush.verticalGradient(
-                                    listOf(Color(0xD6000000), Color.Transparent),
-                                ),
-                            )
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -808,7 +608,11 @@ private fun VideoStage(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             val subtitle = state.activeVideo?.let {
-                                "${VideoFormats.formatBytes(it.sizeBytes)} · ${it.extension.uppercase()}"
+                                val sizeStr = if (it.sizeBytes > 0L) VideoFormats.formatBytes(it.sizeBytes) else ""
+                                val extStr = it.extension.uppercase()
+                                listOf(state.displayMode.label, sizeStr, extStr)
+                                    .filter { part -> part.isNotBlank() }
+                                    .joinToString(" · ")
                             }.orEmpty()
                             if (subtitle.isNotBlank()) {
                                 Text(
@@ -821,12 +625,40 @@ private fun VideoStage(
                         FilledTonalIconButton(onClick = onEnterPip) {
                             Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP")
                         }
-                        FilledTonalIconButton(onClick = viewModel::toggleQueue) {
+                        FilledIconToggleButton(
+                            checked = state.queueOpen,
+                            onCheckedChange = { viewModel.toggleQueue() },
+                        ) {
                             Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Queue")
                         }
-                        FilledTonalIconButton(onClick = viewModel::toggleTheater) {
-                            Icon(Icons.Rounded.FullscreenExit, contentDescription = "Exit theater")
+                        FilledTonalIconButton(onClick = viewModel::toggleDisplayMode) {
+                            Icon(
+                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                contentDescription = if (isFullscreen) "Switch to Theater mode" else "Switch to Fullscreen",
+                            )
                         }
+                    }
+
+                    if (state.resumedFromMs > 0L) {
+                        AssistChip(
+                            onClick = viewModel::restartFromBeginning,
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Rounded.Replay,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = MaterialTheme.colorScheme.primary,
+                                )
+                            },
+                            label = {
+                                Text("Resumed from ${VideoFormats.formatDurationMs(state.resumedFromMs)} · Restart")
+                            },
+                            shape = CircleShape,
+                            colors = AssistChipDefaults.assistChipColors(
+                                containerColor = Color(0xAA0D141C),
+                                labelColor = Color.White,
+                            ),
+                        )
                     }
                 }
 
@@ -839,8 +671,8 @@ private fun VideoStage(
                                 listOf(Color.Transparent, Color(0xE0000000)),
                             ),
                         )
-                        .then(if (showTopBarInStage) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val durationMs = state.durationMs.coerceAtLeast(1L)
@@ -926,8 +758,13 @@ private fun VideoStage(
                                         }
                                     }
                                 }
-                                IconButton(onClick = viewModel::cycleResizeMode) {
-                                    Icon(Icons.Rounded.AspectRatio, contentDescription = "Aspect ${state.resizeMode.label}")
+                                if (!isFullscreen) {
+                                    IconButton(onClick = viewModel::cycleResizeMode) {
+                                        Icon(
+                                            Icons.Rounded.AspectRatio,
+                                            contentDescription = "Aspect ${state.resizeMode.label}",
+                                        )
+                                    }
                                 }
                                 IconButton(onClick = viewModel::toggleMute) {
                                     Icon(
@@ -939,10 +776,11 @@ private fun VideoStage(
                                 IconButton(onClick = viewModel::toggleControlsLocked) {
                                     Icon(Icons.Rounded.Lock, contentDescription = "Lock controls")
                                 }
-                                if (!showTopBarInStage) {
-                                    IconButton(onClick = viewModel::toggleTheater) {
-                                        Icon(Icons.Rounded.Fullscreen, contentDescription = "Theater mode")
-                                    }
+                                IconButton(onClick = viewModel::toggleDisplayMode) {
+                                    Icon(
+                                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                        contentDescription = if (isFullscreen) "Theater mode" else "Fullscreen",
+                                    )
                                 }
                             },
                         ) {

@@ -13,10 +13,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.model.PlaybackProgress
+import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.player.LivePlaybackCommand
+import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
 import ebuka.vidplayer.core.player.VidplayerMediaFactory
@@ -28,7 +31,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -38,6 +40,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.util.Collections
 
 data class PlayerUiState(
     val activeVideo: VideoItem? = null,
@@ -48,7 +51,8 @@ data class PlayerUiState(
     val bufferedPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val resumedFromMs: Long = 0L,
-    val theaterMode: Boolean = false,
+    val displayMode: PlayerDisplayMode = PlayerDisplayMode.THEATER,
+    val liveNotificationsEnabled: Boolean = true,
     val queueOpen: Boolean = false,
     val controlsLocked: Boolean = false,
     val playbackSpeed: Float = 1f,
@@ -84,6 +88,7 @@ class PlayerViewModel(
     private val preferencesRepository: PreferencesRepository,
     private val mediaFactory: VidplayerMediaFactory,
     private val previewController: PreviewPlayerController,
+    private val liveNotificationManager: LivePlaybackNotificationManager,
 ) : ViewModel() {
 
     val player: ExoPlayer = mediaFactory.createMainPlayer()
@@ -94,12 +99,14 @@ class PlayerViewModel(
     private val snapshot = MutableStateFlow(PlaybackSnapshot())
     private val queueQuery = MutableStateFlow("")
     private val activeSourceId = MutableStateFlow<String?>(null)
-    private val inFlightThumbnails = java.util.Collections.synchronizedSet(HashSet<String>())
+    private val inFlightThumbnails = Collections.synchronizedSet(HashSet<String>())
+    private val failedThumbAttempts = Collections.synchronizedMap(HashMap<String, Pair<Int, Long>>())
 
     private var loadedKey: PlayerKey? = null
     private var lastSavedSecond: Long = -1L
     private var positionTicker: Job? = null
     private var pendingResumeMs: Long = 0L
+    private var liveNotificationsEnabledCache: Boolean = true
 
     private val debouncedQueueQuery = queueQuery
         .debounce(200L)
@@ -131,6 +138,7 @@ class PlayerViewModel(
         queueVideos,
         combine(libraryRepository.observeProgressMap(), previewController.state, ::Pair),
     ) { snap, prefs: PlayerPreferences, query, queue, (progressMap, preview) ->
+        liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         PlayerUiState(
             activeVideo = snap.activeVideo,
             isLoading = snap.isLoading,
@@ -140,7 +148,8 @@ class PlayerViewModel(
             bufferedPositionMs = snap.bufferedPositionMs,
             durationMs = snap.durationMs,
             resumedFromMs = snap.resumedFromMs,
-            theaterMode = prefs.theaterMode,
+            displayMode = prefs.displayMode,
+            liveNotificationsEnabled = prefs.liveNotificationsEnabled,
             queueOpen = snap.queueOpen,
             controlsLocked = snap.controlsLocked,
             playbackSpeed = prefs.playbackSpeed,
@@ -164,6 +173,7 @@ class PlayerViewModel(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             snapshot.update { it.copy(isPlaying = isPlaying) }
             if (!isPlaying) persistCurrentProgress()
+            pushLiveNotification(force = true)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -186,6 +196,7 @@ class PlayerViewModel(
                             errorMessage = null,
                         )
                     }
+                    pushLiveNotification(force = true)
                 }
                 Player.STATE_BUFFERING -> {
                     snapshot.update { it.copy(isBuffering = true) }
@@ -196,11 +207,9 @@ class PlayerViewModel(
                     if (videoId != null) {
                         viewModelScope.launch { libraryRepository.clearProgress(videoId) }
                     }
-                    if (uiState.value.activeVideo != null) {
-                        viewModelScope.launch {
-                            if (preferencesRepository.preferences.first().autoPlayNext) {
-                                playNext()
-                            }
+                    viewModelScope.launch {
+                        if (!preferencesRepository.preferences.first().autoPlayNext || !playNext()) {
+                            liveNotificationManager.cancel()
                         }
                     }
                 }
@@ -217,12 +226,14 @@ class PlayerViewModel(
                     errorMessage = error.localizedMessage ?: "This video format or stream could not be played.",
                 )
             }
+            liveNotificationManager.cancel()
         }
     }
 
     init {
         player.addListener(playerListener)
         applyStoredPreferences()
+        observeLiveNotificationCommands()
         startPositionTicker()
     }
 
@@ -271,6 +282,9 @@ class PlayerViewModel(
 
     private suspend fun openVideoInternal(video: VideoItem) {
         lastSavedSecond = -1L
+        if (video.sourceId != EXTERNAL_SOURCE_ID) {
+            libraryRepository.markVideoViewed(video.id)
+        }
         val saved = libraryRepository.getProgress(video.id)
         pendingResumeMs = if (saved?.shouldResume() == true) saved.positionMs else 0L
 
@@ -287,11 +301,13 @@ class PlayerViewModel(
         }
 
         val prefs = preferencesRepository.preferences.first()
+        liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         player.volume = if (prefs.muted) 0f else prefs.volume
         player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         player.setMediaItem(MediaItem.fromUri(Uri.parse(video.uri)))
         player.prepare()
         player.playWhenReady = true
+        pushLiveNotification(force = true)
     }
 
     fun togglePlayPause(): Boolean {
@@ -319,6 +335,7 @@ class PlayerViewModel(
         val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
         player.seekTo(target)
         snapshot.update { it.copy(positionMs = target) }
+        pushLiveNotification(force = true)
     }
 
     fun seekBy(deltaMs: Long) {
@@ -339,10 +356,15 @@ class PlayerViewModel(
         viewModelScope.launch { openVideoInternal(current) }
     }
 
-    fun toggleTheater() {
-        val next = !uiState.value.theaterMode
+    fun toggleDisplayMode() {
+        val next = uiState.value.displayMode.toggled()
         snapshot.update { it.copy(queueOpen = false) }
-        viewModelScope.launch { preferencesRepository.setTheaterMode(next) }
+        viewModelScope.launch { preferencesRepository.setDisplayMode(next) }
+    }
+
+    fun setDisplayMode(mode: PlayerDisplayMode) {
+        snapshot.update { it.copy(queueOpen = false) }
+        viewModelScope.launch { preferencesRepository.setDisplayMode(mode) }
     }
 
     fun toggleQueue() {
@@ -423,10 +445,22 @@ class PlayerViewModel(
 
     fun ensureThumbnail(video: VideoItem) {
         if (video.thumbnailPath != null) return
+        val now = System.currentTimeMillis()
+        val prevFailure = failedThumbAttempts[video.id]
+        if (prevFailure != null) {
+            val (count, lastAt) = prevFailure
+            if (count >= 3 || (now - lastAt) < 10_000L) return
+        }
         if (!inFlightThumbnails.add(video.id)) return
         viewModelScope.launch {
             try {
-                libraryRepository.ensureThumbnail(video)
+                val path = libraryRepository.ensureThumbnail(video)
+                if (path != null) {
+                    failedThumbAttempts.remove(video.id)
+                } else {
+                    val nextCount = (failedThumbAttempts[video.id]?.first ?: 0) + 1
+                    failedThumbAttempts[video.id] = nextCount to System.currentTimeMillis()
+                }
             } finally {
                 inFlightThumbnails.remove(video.id)
             }
@@ -444,9 +478,38 @@ class PlayerViewModel(
         }
     }
 
+    private fun observeLiveNotificationCommands() {
+        viewModelScope.launch {
+            liveNotificationManager.commands.collect { command ->
+                val stepMs = uiState.value.seekStepSeconds * 1_000L
+                when (command) {
+                    LivePlaybackCommand.TOGGLE_PLAY_PAUSE -> togglePlayPause()
+                    LivePlaybackCommand.SEEK_BACK -> seekBy(-stepMs)
+                    LivePlaybackCommand.SEEK_FORWARD -> seekBy(stepMs)
+                    LivePlaybackCommand.NEXT -> playNext()
+                    LivePlaybackCommand.DISMISSED -> Unit
+                }
+            }
+        }
+    }
+
+    private fun pushLiveNotification(force: Boolean = false) {
+        val video = snapshot.value.activeVideo ?: return
+        liveNotificationManager.update(
+            videoId = video.id,
+            title = video.title,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = player.duration.coerceAtLeast(snapshot.value.durationMs),
+            isPlaying = player.isPlaying,
+            enabled = liveNotificationsEnabledCache,
+            force = force,
+        )
+    }
+
     private fun applyStoredPreferences() {
         viewModelScope.launch {
             val prefs = preferencesRepository.preferences.first()
+            liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
             player.volume = if (prefs.muted) 0f else prefs.volume
             player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         }
@@ -466,6 +529,9 @@ class PlayerViewModel(
                         durationMs = dur,
                     )
                 }
+                if (snapshot.value.activeVideo != null) {
+                    pushLiveNotification(force = false)
+                }
                 val sec = pos / 1000L
                 if (sec > 0L && sec != lastSavedSecond && sec % 5L == 0L) {
                     lastSavedSecond = sec
@@ -479,7 +545,7 @@ class PlayerViewModel(
     private fun resolveExternalVideo(uri: Uri): VideoItem {
         var displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Video"
         var size = 0L
-        runCatching {
+        try {
             context.contentResolver.query(
                 uri,
                 arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
@@ -494,6 +560,7 @@ class PlayerViewModel(
                     if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) size = cursor.getLong(sizeIdx)
                 }
             }
+        } catch (_: Exception) {
         }
         return VideoItem(
             id = "ext_${uri.toString().hashCode()}",
@@ -509,6 +576,7 @@ class PlayerViewModel(
     override fun onCleared() {
         positionTicker?.cancel()
         persistCurrentProgress()
+        liveNotificationManager.cancel()
         previewController.stopPreview()
         player.removeListener(playerListener)
         player.release()

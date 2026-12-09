@@ -3,11 +3,16 @@ package ebuka.vidplayer.feature.sources.impl
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
+import ebuka.vidplayer.core.data.fs.StorageDirectory
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.work.WorkScheduler
 import ebuka.vidplayer.core.model.MediaSource
+import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
+import ebuka.vidplayer.core.model.VideoFormats
+import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -24,6 +29,11 @@ data class SourcesUiState(
     val isConnectingServer: Boolean = false,
     val includeSubfolders: Boolean = true,
     val thumbnailCacheBytes: Long = 0L,
+    val hasAllFilesAccess: Boolean = false,
+    val hasMediaPermission: Boolean = false,
+    val hasNotificationPermission: Boolean = false,
+    val canPostPromotedLiveUpdates: Boolean = false,
+    val quickDirectories: List<StorageDirectory> = emptyList(),
     val snackbarMessage: String? = null,
 )
 
@@ -32,12 +42,19 @@ private data class SourcesLocalState(
     val isConnectingServer: Boolean = false,
     val includeSubfolders: Boolean = true,
     val thumbnailCacheBytes: Long = 0L,
+    val hasAllFilesAccess: Boolean = false,
+    val hasMediaPermission: Boolean = false,
+    val hasNotificationPermission: Boolean = false,
+    val canPostPromotedLiveUpdates: Boolean = false,
+    val quickDirectories: List<StorageDirectory> = emptyList(),
     val snackbarMessage: String? = null,
 )
 
 class SourcesViewModel(
     private val libraryRepository: LibraryRepository,
     private val preferencesRepository: PreferencesRepository,
+    private val filesystemScanner: FilesystemVideoScanner,
+    private val liveNotificationManager: LivePlaybackNotificationManager,
     private val workScheduler: WorkScheduler,
 ) : ViewModel() {
 
@@ -55,6 +72,11 @@ class SourcesViewModel(
             isConnectingServer = local.isConnectingServer,
             includeSubfolders = local.includeSubfolders,
             thumbnailCacheBytes = local.thumbnailCacheBytes,
+            hasAllFilesAccess = local.hasAllFilesAccess,
+            hasMediaPermission = local.hasMediaPermission,
+            hasNotificationPermission = local.hasNotificationPermission,
+            canPostPromotedLiveUpdates = local.canPostPromotedLiveUpdates,
+            quickDirectories = local.quickDirectories,
             snackbarMessage = local.snackbarMessage,
         )
     }.stateIn(
@@ -64,8 +86,24 @@ class SourcesViewModel(
     )
 
     init {
+        refreshSystemState()
         refreshCacheSize()
     }
+
+    fun refreshSystemState() {
+        localState.update {
+            it.copy(
+                hasAllFilesAccess = filesystemScanner.hasAllFilesAccess(),
+                hasMediaPermission = filesystemScanner.hasMediaVideoPermission(),
+                hasNotificationPermission = liveNotificationManager.hasNotificationPermission(),
+                canPostPromotedLiveUpdates = liveNotificationManager.canPostPromotedLiveUpdates(),
+                quickDirectories = filesystemScanner.quickDirectories(),
+            )
+        }
+    }
+
+    fun listSubdirectories(path: String): List<StorageDirectory> =
+        filesystemScanner.listSubdirectories(path)
 
     fun setIncludeSubfolders(include: Boolean) {
         localState.update { it.copy(includeSubfolders = include) }
@@ -86,6 +124,31 @@ class SourcesViewModel(
                 onFailure = { error ->
                     localState.update {
                         it.copy(snackbarMessage = error.message ?: "Could not add folder")
+                    }
+                },
+            )
+        }
+    }
+
+    fun onAddDownloadsFolder() {
+        onAddFilesystemFolder(filesystemScanner.downloadsPath(), "Downloads")
+    }
+
+    fun onAddFilesystemFolder(path: String, displayName: String? = null) {
+        val includeSubfolders = localState.value.includeSubfolders
+        viewModelScope.launch {
+            localState.update { it.copy(snackbarMessage = "Scanning ${displayName ?: "folder"}…") }
+            val result = libraryRepository.addFilesystemFolder(path, displayName, includeSubfolders)
+            result.fold(
+                onSuccess = { source ->
+                    localState.update {
+                        it.copy(snackbarMessage = "Added ${source.name} (${source.videoCount} videos)")
+                    }
+                    refreshCacheSize()
+                },
+                onFailure = { error ->
+                    localState.update {
+                        it.copy(snackbarMessage = error.message ?: "Storage permission required")
                     }
                 },
             )
@@ -163,9 +226,17 @@ class SourcesViewModel(
             val freed = libraryRepository.clearThumbnailCache()
             refreshCacheSize()
             localState.update {
-                it.copy(snackbarMessage = "Cleared ${ebuka.vidplayer.core.model.VideoFormats.formatBytes(freed)}")
+                it.copy(snackbarMessage = "Cleared ${VideoFormats.formatBytes(freed)}")
             }
         }
+    }
+
+    fun setDisplayMode(mode: PlayerDisplayMode) {
+        viewModelScope.launch { preferencesRepository.setDisplayMode(mode) }
+    }
+
+    fun setLiveNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setLiveNotificationsEnabled(enabled) }
     }
 
     fun setDynamicColor(enabled: Boolean) {
@@ -174,10 +245,6 @@ class SourcesViewModel(
 
     fun setAutoPlayNext(enabled: Boolean) {
         viewModelScope.launch { preferencesRepository.setAutoPlayNext(enabled) }
-    }
-
-    fun setTheaterDefault(enabled: Boolean) {
-        viewModelScope.launch { preferencesRepository.setTheaterMode(enabled) }
     }
 
     fun setSeekStep(seconds: Int) {

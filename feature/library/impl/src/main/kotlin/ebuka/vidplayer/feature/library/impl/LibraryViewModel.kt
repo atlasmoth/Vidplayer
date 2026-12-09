@@ -4,6 +4,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
+import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.model.MediaSource
@@ -53,6 +54,7 @@ private data class QueryParams(
 class LibraryViewModel(
     private val libraryRepository: LibraryRepository,
     private val preferencesRepository: PreferencesRepository,
+    private val filesystemScanner: FilesystemVideoScanner,
     private val previewController: PreviewPlayerController,
 ) : ViewModel() {
 
@@ -60,6 +62,7 @@ class LibraryViewModel(
     private val isSyncing = MutableStateFlow(false)
     private val errorMessage = MutableStateFlow<String?>(null)
     private val inFlightThumbnails = Collections.synchronizedSet(HashSet<String>())
+    private val failedThumbAttempts = Collections.synchronizedMap(HashMap<String, Pair<Int, Long>>())
 
     val previewPlayer: Player?
         get() = previewController.activePlayer
@@ -157,6 +160,25 @@ class LibraryViewModel(
         }
     }
 
+    fun hasDownloadsAccess(): Boolean =
+        filesystemScanner.hasAllFilesAccess() || filesystemScanner.hasMediaVideoPermission()
+
+    fun onAddDownloadsFolder() {
+        viewModelScope.launch {
+            isSyncing.value = true
+            errorMessage.value = null
+            val result = libraryRepository.addFilesystemFolder(
+                path = filesystemScanner.downloadsPath(),
+                displayName = "Downloads",
+                includeSubfolders = true,
+            )
+            result.onFailure { err ->
+                errorMessage.value = err.message ?: "Could not open Downloads folder."
+            }
+            isSyncing.value = false
+        }
+    }
+
     fun onQueryChange(value: String) {
         rawQuery.value = value
     }
@@ -186,10 +208,22 @@ class LibraryViewModel(
 
     fun ensureThumbnail(video: VideoItem) {
         if (video.thumbnailPath != null) return
+        val now = System.currentTimeMillis()
+        val prevFailure = failedThumbAttempts[video.id]
+        if (prevFailure != null) {
+            val (count, lastAt) = prevFailure
+            if (count >= 3 || (now - lastAt) < 10_000L) return
+        }
         if (!inFlightThumbnails.add(video.id)) return
         viewModelScope.launch {
             try {
-                libraryRepository.ensureThumbnail(video)
+                val path = libraryRepository.ensureThumbnail(video)
+                if (path != null) {
+                    failedThumbAttempts.remove(video.id)
+                } else {
+                    val nextCount = (failedThumbAttempts[video.id]?.first ?: 0) + 1
+                    failedThumbAttempts[video.id] = nextCount to System.currentTimeMillis()
+                }
             } finally {
                 inFlightThumbnails.remove(video.id)
             }

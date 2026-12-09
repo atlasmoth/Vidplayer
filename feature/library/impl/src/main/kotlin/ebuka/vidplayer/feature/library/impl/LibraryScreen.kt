@@ -1,5 +1,7 @@
 package ebuka.vidplayer.feature.library.impl
 
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,8 +37,10 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Dns
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdStorage
@@ -101,6 +105,25 @@ fun LibraryScreen(
         if (uri != null) viewModel.onAddFolder(uri)
     }
 
+    val downloadsPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) viewModel.onAddDownloadsFolder()
+    }
+
+    val addDownloads: () -> Unit = {
+        if (viewModel.hasDownloadsAccess()) {
+            viewModel.onAddDownloadsFolder()
+        } else {
+            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_VIDEO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+            downloadsPermissionLauncher.launch(perm)
+        }
+    }
+
     LaunchedEffect(initialFolderId) {
         viewModel.applyDeepLinkFolder(initialFolderId)
     }
@@ -125,6 +148,7 @@ fun LibraryScreen(
                 onQueryChange = viewModel::onQueryChange,
                 onSelectSource = viewModel::onSelectSource,
                 onPickFolder = { folderPicker.launch(null) },
+                onAddDownloads = addDownloads,
                 onSortFieldChange = viewModel::onSortFieldChange,
                 onToggleSortDirection = viewModel::onToggleSortDirection,
                 onRefresh = viewModel::refresh,
@@ -326,6 +350,7 @@ private fun LibraryTopHeader(
     onQueryChange: (String) -> Unit,
     onSelectSource: (String?) -> Unit,
     onPickFolder: () -> Unit,
+    onAddDownloads: () -> Unit,
     onSortFieldChange: (SortField) -> Unit,
     onToggleSortDirection: () -> Unit,
     onRefresh: () -> Unit,
@@ -356,6 +381,7 @@ private fun LibraryTopHeader(
                             state = state,
                             onSelectSource = onSelectSource,
                             onPickFolder = onPickFolder,
+                            onAddDownloads = onAddDownloads,
                             onOpenSources = onOpenSources,
                             modifier = Modifier.weight(1f),
                         )
@@ -392,6 +418,7 @@ private fun LibraryTopHeader(
                                 state = state,
                                 onSelectSource = onSelectSource,
                                 onPickFolder = onPickFolder,
+                                onAddDownloads = onAddDownloads,
                                 onOpenSources = onOpenSources,
                                 modifier = Modifier.weight(1f),
                             )
@@ -457,6 +484,7 @@ private fun BrandAndSourceSelector(
     state: LibraryUiState,
     onSelectSource: (String?) -> Unit,
     onPickFolder: () -> Unit,
+    onAddDownloads: () -> Unit,
     onOpenSources: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -490,6 +518,9 @@ private fun BrandAndSourceSelector(
                     ) {
                         val icon = when (state.activeSource?.type) {
                             MediaSourceType.EXTERNAL_STORAGE -> Icons.Rounded.SdStorage
+                            MediaSourceType.FILESYSTEM_FOLDER ->
+                                if (state.activeSource.name.equals("Downloads", ignoreCase = true)) Icons.Rounded.Download
+                                else Icons.Rounded.FolderOpen
                             MediaSourceType.VIDS_SERVER -> Icons.Rounded.Dns
                             else -> Icons.Rounded.Folder
                         }
@@ -537,6 +568,9 @@ private fun BrandAndSourceSelector(
                     state.sources.forEach { source: MediaSource ->
                         val icon = when (source.type) {
                             MediaSourceType.EXTERNAL_STORAGE -> Icons.Rounded.SdStorage
+                            MediaSourceType.FILESYSTEM_FOLDER ->
+                                if (source.name.equals("Downloads", ignoreCase = true)) Icons.Rounded.Download
+                                else Icons.Rounded.FolderOpen
                             MediaSourceType.VIDS_SERVER -> Icons.Rounded.Dns
                             MediaSourceType.LOCAL_FOLDER -> Icons.Rounded.Folder
                         }
@@ -558,7 +592,15 @@ private fun BrandAndSourceSelector(
                         HorizontalDivider()
                     }
                     DropdownMenuItem(
-                        text = { Text("Add folder (Internal / SD / USB)") },
+                        text = { Text("Add Downloads folder") },
+                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                        onClick = {
+                            menuExpanded = false
+                            onAddDownloads()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Add folder (USB / SD / Internal)") },
                         leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
                         onClick = {
                             menuExpanded = false
