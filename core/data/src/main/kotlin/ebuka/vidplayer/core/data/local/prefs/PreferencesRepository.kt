@@ -52,6 +52,8 @@ class PreferencesRepository(private val context: Context) {
                 ?: EqualizerPreset.OFF,
             preferredAudioLang = prefs[KEY_PREF_AUDIO_LANG] ?: "",
             preferredSubtitleLang = prefs[KEY_PREF_SUB_LANG] ?: "",
+            skipSilenceEnabled = prefs[KEY_SKIP_SILENCE] ?: false,
+            filmstripScrubEnabled = prefs[KEY_FILMSTRIP_SCRUB] ?: true,
             volume = (prefs[KEY_VOLUME] ?: 1f).coerceIn(0f, 1f),
             muted = prefs[KEY_MUTED] ?: false,
             playbackSpeed = (prefs[KEY_PLAYBACK_SPEED] ?: 1f).coerceIn(0.25f, 3f),
@@ -127,6 +129,14 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setSkipSilenceEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_SKIP_SILENCE] = enabled }
+    }
+
+    suspend fun setFilmstripScrubEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_FILMSTRIP_SCRUB] = enabled }
+    }
+
     suspend fun setVolume(volume: Float, muted: Boolean) {
         context.preferencesDataStore.edit {
             it[KEY_VOLUME] = volume.coerceIn(0f, 1f)
@@ -174,6 +184,8 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_EQ_PRESET = stringPreferencesKey("eq_preset")
         private val KEY_PREF_AUDIO_LANG = stringPreferencesKey("pref_audio_lang")
         private val KEY_PREF_SUB_LANG = stringPreferencesKey("pref_subtitle_lang")
+        private val KEY_SKIP_SILENCE = booleanPreferencesKey("skip_silence_enabled")
+        private val KEY_FILMSTRIP_SCRUB = booleanPreferencesKey("filmstrip_scrub_enabled")
         private val KEY_VOLUME = floatPreferencesKey("volume")
         private val KEY_MUTED = booleanPreferencesKey("muted")
         private val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")

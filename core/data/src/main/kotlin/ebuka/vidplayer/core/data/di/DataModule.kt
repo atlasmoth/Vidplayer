@@ -66,6 +66,7 @@ val dataModule = module {
             .addMigrations(
                 VidplayerDatabase.MIGRATION_1_2,
                 VidplayerDatabase.MIGRATION_2_3,
+                VidplayerDatabase.MIGRATION_3_4,
             )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
@@ -76,6 +77,7 @@ val dataModule = module {
     single { get<VidplayerDatabase>().playbackProgressDao() }
     single { get<VidplayerDatabase>().playlistDao() }
     single { get<VidplayerDatabase>().bookmarkDao() }
+    single { get<VidplayerDatabase>().folderProfileDao() }
 
     single { PreferencesRepository(androidContext()) }
     single { SafVideoScanner(androidContext()) }

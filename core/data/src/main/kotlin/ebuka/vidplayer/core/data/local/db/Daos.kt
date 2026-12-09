@@ -53,6 +53,12 @@ interface VideoDao {
     )
     fun observeContinueWatching(limit: Int = 20): Flow<List<VideoEntity>>
 
+    @Query("SELECT * FROM videos")
+    suspend fun getAll(): List<VideoEntity>
+
+    @Query("SELECT id FROM videos WHERE isFavorite = 1")
+    suspend fun getFavoriteIds(): List<String>
+
     @Query("SELECT * FROM videos WHERE sourceId = :sourceId")
     suspend fun getForSource(sourceId: String): List<VideoEntity>
 
@@ -105,11 +111,17 @@ interface PlaybackProgressDao {
     @Query("SELECT * FROM playback_progress")
     fun observeAll(): Flow<List<PlaybackProgressEntity>>
 
+    @Query("SELECT * FROM playback_progress")
+    suspend fun getAll(): List<PlaybackProgressEntity>
+
     @Query("SELECT * FROM playback_progress WHERE videoId = :videoId LIMIT 1")
     suspend fun get(videoId: String): PlaybackProgressEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(entry: PlaybackProgressEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(entries: List<PlaybackProgressEntity>)
 
     @Query("DELETE FROM playback_progress WHERE videoId = :videoId")
     suspend fun delete(videoId: String)
@@ -127,6 +139,12 @@ interface PlaylistDao {
         """,
     )
     fun observePlaylists(): Flow<List<PlaylistWithCountRow>>
+
+    @Query("SELECT * FROM playlists")
+    suspend fun getAllPlaylists(): List<PlaylistEntity>
+
+    @Query("SELECT * FROM playlist_videos")
+    suspend fun getAllEntries(): List<PlaylistVideoCrossRef>
 
     @Query(
         """
@@ -162,9 +180,30 @@ interface BookmarkDao {
     @Query("SELECT * FROM video_bookmarks WHERE videoId = :videoId ORDER BY positionMs ASC")
     fun observeForVideo(videoId: String): Flow<List<VideoBookmarkEntity>>
 
+    @Query("SELECT * FROM video_bookmarks")
+    suspend fun getAll(): List<VideoBookmarkEntity>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(bookmark: VideoBookmarkEntity)
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(bookmarks: List<VideoBookmarkEntity>)
+
     @Query("DELETE FROM video_bookmarks WHERE id = :id")
     suspend fun deleteById(id: String)
+}
+
+@Dao
+interface FolderProfileDao {
+    @Query("SELECT * FROM folder_profiles WHERE sourceId = :sourceId LIMIT 1")
+    suspend fun get(sourceId: String): FolderProfileEntity?
+
+    @Query("SELECT * FROM folder_profiles")
+    suspend fun getAll(): List<FolderProfileEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(profile: FolderProfileEntity)
+
+    @Query("DELETE FROM folder_profiles WHERE sourceId = :sourceId")
+    suspend fun delete(sourceId: String)
 }

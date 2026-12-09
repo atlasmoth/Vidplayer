@@ -3,10 +3,13 @@ package ebuka.vidplayer.core.data.local.db
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import ebuka.vidplayer.core.model.EqualizerPreset
+import ebuka.vidplayer.core.model.FolderPlaybackProfile
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlaylistItem
+import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoItem
 
@@ -177,3 +180,34 @@ data class VideoBookmarkEntity(
         createdAtMs = createdAtMs,
     )
 }
+
+@Entity(tableName = "folder_profiles")
+data class FolderProfileEntity(
+    @PrimaryKey val sourceId: String,
+    val playbackSpeed: Float,
+    val skipSilence: Boolean,
+    val eqPreset: String,
+    val resizeMode: String,
+    val preferredAudioLang: String,
+    val preferredSubtitleLang: String,
+) {
+    fun toDomain(): FolderPlaybackProfile = FolderPlaybackProfile(
+        sourceId = sourceId,
+        playbackSpeed = playbackSpeed.coerceIn(0.25f, 3f),
+        skipSilence = skipSilence,
+        eqPreset = runCatching { EqualizerPreset.valueOf(eqPreset) }.getOrDefault(EqualizerPreset.OFF),
+        resizeMode = runCatching { ResizeMode.valueOf(resizeMode) }.getOrDefault(ResizeMode.FIT),
+        preferredAudioLang = preferredAudioLang,
+        preferredSubtitleLang = preferredSubtitleLang,
+    )
+}
+
+fun FolderPlaybackProfile.toEntity(): FolderProfileEntity = FolderProfileEntity(
+    sourceId = sourceId,
+    playbackSpeed = playbackSpeed,
+    skipSilence = skipSilence,
+    eqPreset = eqPreset.name,
+    resizeMode = resizeMode.name,
+    preferredAudioLang = preferredAudioLang,
+    preferredSubtitleLang = preferredSubtitleLang,
+)

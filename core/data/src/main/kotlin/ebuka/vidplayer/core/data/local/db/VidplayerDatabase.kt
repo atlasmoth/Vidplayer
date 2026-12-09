@@ -13,8 +13,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PlaylistEntity::class,
         PlaylistVideoCrossRef::class,
         VideoBookmarkEntity::class,
+        FolderProfileEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = false,
 )
 abstract class VidplayerDatabase : RoomDatabase() {
@@ -23,6 +24,7 @@ abstract class VidplayerDatabase : RoomDatabase() {
     abstract fun playbackProgressDao(): PlaybackProgressDao
     abstract fun playlistDao(): PlaylistDao
     abstract fun bookmarkDao(): BookmarkDao
+    abstract fun folderProfileDao(): FolderProfileDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -69,6 +71,24 @@ abstract class VidplayerDatabase : RoomDatabase() {
                     """.trimIndent(),
                 )
                 db.execSQL("CREATE INDEX IF NOT EXISTS index_video_bookmarks_videoId ON video_bookmarks(videoId)")
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS folder_profiles (
+                        sourceId TEXT NOT NULL PRIMARY KEY,
+                        playbackSpeed REAL NOT NULL,
+                        skipSilence INTEGER NOT NULL,
+                        eqPreset TEXT NOT NULL,
+                        resizeMode TEXT NOT NULL,
+                        preferredAudioLang TEXT NOT NULL,
+                        preferredSubtitleLang TEXT NOT NULL
+                    )
+                    """.trimIndent(),
+                )
             }
         }
     }

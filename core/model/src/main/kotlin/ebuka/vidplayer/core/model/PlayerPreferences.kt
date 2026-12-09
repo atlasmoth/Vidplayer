@@ -41,6 +41,8 @@ data class PlayerPreferences(
     val eqPreset: EqualizerPreset = EqualizerPreset.OFF,
     val preferredAudioLang: String = "",
     val preferredSubtitleLang: String = "",
+    val skipSilenceEnabled: Boolean = false,
+    val filmstripScrubEnabled: Boolean = true,
     val volume: Float = 1f,
     val muted: Boolean = false,
     val playbackSpeed: Float = 1f,
