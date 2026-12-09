@@ -5,17 +5,26 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.ExoPlayer
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.repository.LibraryRepository
+import ebuka.vidplayer.core.model.AudioTrackOption
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.ResizeMode
+import ebuka.vidplayer.core.model.SubtitleTrackOption
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.player.LivePlaybackCommand
@@ -40,7 +49,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.Collections
+import java.util.Locale
 
 data class PlayerUiState(
     val activeVideo: VideoItem? = null,
@@ -61,6 +72,10 @@ data class PlayerUiState(
     val playerVolume: Float = 1f,
     val seekStepSeconds: Int = 5,
     val errorMessage: String? = null,
+    val audioTracks: List<AudioTrackOption> = emptyList(),
+    val subtitleTracks: List<SubtitleTrackOption> = emptyList(),
+    val subtitlesDisabled: Boolean = false,
+    val activeCues: List<Cue> = emptyList(),
     val queueQuery: String = "",
     val queueVideos: List<VideoItem> = emptyList(),
     val progressMap: Map<String, PlaybackProgress> = emptyMap(),
@@ -79,6 +94,10 @@ private data class PlaybackSnapshot(
     val queueOpen: Boolean = false,
     val controlsLocked: Boolean = false,
     val errorMessage: String? = null,
+    val audioTracks: List<AudioTrackOption> = emptyList(),
+    val subtitleTracks: List<SubtitleTrackOption> = emptyList(),
+    val subtitlesDisabled: Boolean = false,
+    val activeCues: List<Cue> = emptyList(),
 )
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -107,6 +126,7 @@ class PlayerViewModel(
     private var positionTicker: Job? = null
     private var pendingResumeMs: Long = 0L
     private var liveNotificationsEnabledCache: Boolean = true
+    private var currentExternalSubtitles: List<MediaItem.SubtitleConfiguration> = emptyList()
 
     private val debouncedQueueQuery = queueQuery
         .debounce(200L)
@@ -158,6 +178,10 @@ class PlayerViewModel(
             playerVolume = prefs.volume,
             seekStepSeconds = prefs.seekStepSeconds,
             errorMessage = snap.errorMessage,
+            audioTracks = snap.audioTracks,
+            subtitleTracks = snap.subtitleTracks,
+            subtitlesDisabled = snap.subtitlesDisabled,
+            activeCues = snap.activeCues,
             queueQuery = query,
             queueVideos = queue,
             progressMap = progressMap,
@@ -215,6 +239,14 @@ class PlayerViewModel(
                 }
                 Player.STATE_IDLE -> Unit
             }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            refreshTracksState(tracks)
+        }
+
+        override fun onCues(cueGroup: CueGroup) {
+            snapshot.update { it.copy(activeCues = cueGroup.cues) }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -282,6 +314,7 @@ class PlayerViewModel(
 
     private suspend fun openVideoInternal(video: VideoItem) {
         lastSavedSecond = -1L
+        currentExternalSubtitles = discoverSidecarSubtitles(video.uri)
         if (video.sourceId != EXTERNAL_SOURCE_ID) {
             libraryRepository.markVideoViewed(video.id)
         }
@@ -297,6 +330,9 @@ class PlayerViewModel(
                 durationMs = video.durationMs,
                 resumedFromMs = 0L,
                 errorMessage = null,
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                activeCues = emptyList(),
             )
         }
 
@@ -304,10 +340,235 @@ class PlayerViewModel(
         liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         player.volume = if (prefs.muted) 0f else prefs.volume
         player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(video.uri)))
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(video.uri))
+            .setSubtitleConfigurations(currentExternalSubtitles)
+            .build()
+        player.setMediaItem(mediaItem)
         player.prepare()
         player.playWhenReady = true
         pushLiveNotification(force = true)
+    }
+
+    fun selectAudioTrack(groupIndex: Int, trackIndex: Int) {
+        val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
+        if (group.type != C.TRACK_TYPE_AUDIO) return
+        val params = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .addOverride(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            .build()
+        player.trackSelectionParameters = params
+        refreshTracksState(player.currentTracks)
+    }
+
+    fun selectSubtitleTrack(groupIndex: Int?, trackIndex: Int?) {
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+
+        if (groupIndex == null || trackIndex == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            snapshot.update { it.copy(subtitlesDisabled = true, activeCues = emptyList()) }
+        } else {
+            val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
+            if (group.type != C.TRACK_TYPE_TEXT) return
+            builder
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .addOverride(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
+            snapshot.update { it.copy(subtitlesDisabled = false) }
+        }
+        player.trackSelectionParameters = builder.build()
+        refreshTracksState(player.currentTracks)
+    }
+
+    fun addExternalSubtitle(subtitleUri: Uri) {
+        val video = snapshot.value.activeVideo ?: return
+        val displayName = resolveDocumentName(subtitleUri) ?: subtitleUri.lastPathSegment?.substringAfterLast('/') ?: "External subtitle"
+        val mimeType = subtitleMimeTypeFor(displayName)
+        val config = MediaItem.SubtitleConfiguration.Builder(subtitleUri)
+            .setMimeType(mimeType)
+            .setLabel(displayName.substringBeforeLast('.'))
+            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+            .build()
+
+        currentExternalSubtitles = currentExternalSubtitles.filterNot { it.uri == subtitleUri } + config
+
+        val resumePos = player.currentPosition.coerceAtLeast(0L)
+        val wasPlaying = player.isPlaying
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.parse(video.uri))
+            .setSubtitleConfigurations(currentExternalSubtitles)
+            .build()
+
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .build()
+        player.setMediaItem(mediaItem, resumePos)
+        player.prepare()
+        player.playWhenReady = wasPlaying
+    }
+
+    private fun refreshTracksState(tracks: Tracks) {
+        val audioOptions = mutableListOf<AudioTrackOption>()
+        val subtitleOptions = mutableListOf<SubtitleTrackOption>()
+        var audioCounter = 1
+        var subCounter = 1
+
+        tracks.groups.forEachIndexed { groupIndex, group ->
+            when (group.type) {
+                C.TRACK_TYPE_AUDIO -> {
+                    for (trackIndex in 0 until group.length) {
+                        if (!group.isTrackSupported(trackIndex)) continue
+                        val format = group.getTrackFormat(trackIndex)
+                        audioOptions += AudioTrackOption(
+                            groupIndex = groupIndex,
+                            trackIndex = trackIndex,
+                            label = formatAudioLabel(format, audioCounter++),
+                            details = formatAudioDetails(format),
+                            isSelected = group.isTrackSelected(trackIndex),
+                        )
+                    }
+                }
+                C.TRACK_TYPE_TEXT -> {
+                    for (trackIndex in 0 until group.length) {
+                        if (!group.isTrackSupported(trackIndex)) continue
+                        val format = group.getTrackFormat(trackIndex)
+                        subtitleOptions += SubtitleTrackOption(
+                            groupIndex = groupIndex,
+                            trackIndex = trackIndex,
+                            label = formatSubtitleLabel(format, subCounter++),
+                            details = formatSubtitleDetails(format),
+                            isSelected = group.isTrackSelected(trackIndex),
+                        )
+                    }
+                }
+            }
+        }
+
+        val textDisabled = C.TRACK_TYPE_TEXT in player.trackSelectionParameters.disabledTrackTypes
+        snapshot.update {
+            it.copy(
+                audioTracks = audioOptions,
+                subtitleTracks = subtitleOptions,
+                subtitlesDisabled = textDisabled,
+            )
+        }
+    }
+
+    private fun formatAudioLabel(format: Format, index: Int): String {
+        val langName = formatLanguageName(format.language)
+        val rawLabel = format.label?.trim().orEmpty()
+        return when {
+            rawLabel.isNotEmpty() && langName != null && !rawLabel.contains(langName, ignoreCase = true) ->
+                "$langName · $rawLabel"
+            rawLabel.isNotEmpty() -> rawLabel
+            langName != null -> langName
+            else -> "Audio Track $index"
+        }
+    }
+
+    private fun formatAudioDetails(format: Format): String {
+        val parts = mutableListOf<String>()
+        when (format.channelCount) {
+            1 -> parts += "Mono"
+            2 -> parts += "Stereo"
+            6 -> parts += "5.1"
+            8 -> parts += "7.1"
+            in 3..32 -> parts += "${format.channelCount}ch"
+        }
+        format.sampleMimeType?.substringAfter('/')?.uppercase(Locale.ROOT)?.let { codec ->
+            parts += codec.removePrefix("MP4A-LATM").ifEmpty { "AAC" }
+        }
+        if (format.bitrate > 0) {
+            parts += "${format.bitrate / 1000} kbps"
+        }
+        return parts.joinToString(" · ")
+    }
+
+    private fun formatSubtitleLabel(format: Format, index: Int): String {
+        val langName = formatLanguageName(format.language)
+        val rawLabel = format.label?.trim().orEmpty()
+        val forcedSuffix = if ((format.selectionFlags and C.SELECTION_FLAG_FORCED) != 0) " (Forced)" else ""
+        val base = when {
+            rawLabel.isNotEmpty() && langName != null && !rawLabel.contains(langName, ignoreCase = true) ->
+                "$langName · $rawLabel"
+            rawLabel.isNotEmpty() -> rawLabel
+            langName != null -> langName
+            else -> "Subtitle Track $index"
+        }
+        return "$base$forcedSuffix"
+    }
+
+    private fun formatSubtitleDetails(format: Format): String {
+        val mime = format.sampleMimeType ?: return ""
+        return when (mime) {
+            MimeTypes.APPLICATION_SUBRIP -> "SRT"
+            MimeTypes.TEXT_VTT -> "WebVTT"
+            MimeTypes.TEXT_SSA -> "ASS / SSA"
+            MimeTypes.APPLICATION_TTML -> "TTML"
+            MimeTypes.APPLICATION_PGS -> "PGS"
+            MimeTypes.APPLICATION_VOBSUB -> "VobSub"
+            MimeTypes.APPLICATION_CEA608, MimeTypes.APPLICATION_CEA708 -> "Closed Captions"
+            else -> mime.substringAfter('/').uppercase(Locale.ROOT)
+        }
+    }
+
+    private fun formatLanguageName(tag: String?): String? {
+        val clean = tag?.trim()?.takeIf { it.isNotEmpty() && !it.equals("und", ignoreCase = true) }
+            ?: return null
+        val display = Locale.forLanguageTag(clean).getDisplayLanguage(Locale.getDefault())
+        return display.takeIf { it.isNotBlank() }?.replaceFirstChar { it.titlecase(Locale.getDefault()) }
+    }
+
+    private fun discoverSidecarSubtitles(videoUriString: String): List<MediaItem.SubtitleConfiguration> {
+        val parsed = Uri.parse(videoUriString)
+        if (parsed.scheme != "file") return emptyList()
+        val videoFile = parsed.path?.let(::File) ?: return emptyList()
+        val parent = videoFile.parentFile ?: return emptyList()
+        val baseName = videoFile.nameWithoutExtension
+        val candidates = parent.listFiles()?.filter { child ->
+            child.isFile &&
+                child.extension.lowercase(Locale.ROOT) in SUBTITLE_EXTENSIONS &&
+                (child.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
+                    child.nameWithoutExtension.startsWith("$baseName.", ignoreCase = true))
+        }.orEmpty()
+
+        return candidates.map { subFile ->
+            val suffix = subFile.nameWithoutExtension
+                .removePrefix(baseName)
+                .trimStart('.', '_', '-', ' ')
+            val label = suffix.ifBlank { "External" }
+            MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(subFile))
+                .setMimeType(subtitleMimeTypeFor(subFile.name))
+                .setLabel("$label (External)")
+                .apply {
+                    if (suffix.length in 2..3) setLanguage(suffix.lowercase(Locale.ROOT))
+                }
+                .build()
+        }
+    }
+
+    private fun subtitleMimeTypeFor(fileName: String): String =
+        when (fileName.substringAfterLast('.', "").lowercase(Locale.ROOT)) {
+            "vtt" -> MimeTypes.TEXT_VTT
+            "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "ttml", "xml", "dfxp" -> MimeTypes.APPLICATION_TTML
+            else -> MimeTypes.APPLICATION_SUBRIP
+        }
+
+    private fun resolveDocumentName(uri: Uri): String? = try {
+        context.contentResolver.query(
+            uri,
+            arrayOf(OpenableColumns.DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    } catch (_: Exception) {
+        null
     }
 
     fun togglePlayPause(): Boolean {
@@ -585,5 +846,6 @@ class PlayerViewModel(
 
     companion object {
         private const val EXTERNAL_SOURCE_ID = "__external__"
+        private val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "ttml")
     }
 }

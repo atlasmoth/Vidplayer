@@ -10,6 +10,8 @@ import android.provider.Settings
 import android.util.Rational
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -57,6 +59,7 @@ import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.DropdownMenu
@@ -151,6 +154,15 @@ fun PlayerScreen(
     var isSliderScrubbing by remember { mutableStateOf(false) }
     var sliderPositionMs by remember { mutableLongStateOf(0L) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
+    var trackSheetOpen by remember { mutableStateOf(false) }
+
+    val subtitlePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            viewModel.addExternalSubtitle(uri)
+        }
+    }
 
     var currentBrightness by remember {
         mutableFloatStateOf(readInitialBrightness(activity, context))
@@ -201,8 +213,8 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(controlsVisible, state.isPlaying, state.controlsLocked, isSliderScrubbing, speedMenuExpanded) {
-        if (controlsVisible && state.isPlaying && !state.controlsLocked && !isSliderScrubbing && !speedMenuExpanded) {
+    LaunchedEffect(controlsVisible, state.isPlaying, state.controlsLocked, isSliderScrubbing, speedMenuExpanded, trackSheetOpen) {
+        if (controlsVisible && state.isPlaying && !state.controlsLocked && !isSliderScrubbing && !speedMenuExpanded && !trackSheetOpen) {
             delay(3_500L)
             controlsVisible = false
         }
@@ -416,6 +428,8 @@ fun PlayerScreen(
                 },
                 onBack = onBack,
                 onEnterPip = enterPip,
+                onOpenTracks = { trackSheetOpen = true },
+                isInPip = isInPip,
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight(),
@@ -481,6 +495,29 @@ fun PlayerScreen(
                 onClose = viewModel::closeQueue,
             )
         }
+
+        if (trackSheetOpen && !isInPip) {
+            TrackSelectorSheet(
+                audioTracks = state.audioTracks,
+                subtitleTracks = state.subtitleTracks,
+                subtitlesDisabled = state.subtitlesDisabled,
+                onSelectAudio = viewModel::selectAudioTrack,
+                onSelectSubtitle = viewModel::selectSubtitleTrack,
+                onPickExternalSubtitle = {
+                    trackSheetOpen = false
+                    subtitlePickerLauncher.launch(
+                        arrayOf(
+                            "application/x-subrip",
+                            "text/vtt",
+                            "text/plain",
+                            "application/ttml+xml",
+                            "*/*",
+                        ),
+                    )
+                },
+                onDismiss = { trackSheetOpen = false },
+            )
+        }
     }
 }
 
@@ -512,6 +549,8 @@ private fun VideoStage(
     onSliderScrubFinish: () -> Unit,
     onBack: () -> Unit,
     onEnterPip: () -> Unit,
+    onOpenTracks: () -> Unit,
+    isInPip: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val isFullscreen = state.displayMode == PlayerDisplayMode.FULLSCREEN
@@ -542,6 +581,13 @@ private fun VideoStage(
             player = viewModel.player,
             contentScale = contentScale,
             modifier = Modifier.fillMaxSize(),
+        )
+
+        SubtitleOverlay(
+            cues = state.activeCues,
+            controlsVisible = controlsVisible && !state.controlsLocked,
+            isInPip = isInPip,
+            modifier = Modifier.align(Alignment.BottomCenter),
         )
 
         if (state.isBuffering && state.errorMessage == null) {
@@ -757,6 +803,17 @@ private fun VideoStage(
                                             )
                                         }
                                     }
+                                }
+                                IconButton(onClick = onOpenTracks) {
+                                    Icon(
+                                        Icons.Rounded.Subtitles,
+                                        contentDescription = "Audio and subtitles",
+                                        tint = if (!state.subtitlesDisabled && state.subtitleTracks.any { it.isSelected }) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            Color.White
+                                        },
+                                    )
                                 }
                                 if (!isFullscreen) {
                                     IconButton(onClick = viewModel::cycleResizeMode) {
