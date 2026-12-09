@@ -78,6 +78,22 @@ class VidplayerMediaFactory(
             }
     }
 
+    fun createDualSecondaryPlayer(): ExoPlayer {
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
+
+        return ExoPlayer.Builder(context)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(dataSourceFactory))
+            .setAudioAttributes(audioAttributes, false)
+            .setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            .build()
+            .apply {
+                volume = 0f
+            }
+    }
+
     private class RoutingDataSourceFactory(
         private val defaultFactory: DataSource.Factory,
         private val networkFactory: DataSource.Factory,

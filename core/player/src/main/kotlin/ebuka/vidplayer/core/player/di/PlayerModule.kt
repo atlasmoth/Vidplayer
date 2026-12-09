@@ -6,10 +6,12 @@ import ebuka.vidplayer.core.player.CastController
 import ebuka.vidplayer.core.player.ChapterExtractor
 import ebuka.vidplayer.core.player.DelayAudioProcessor
 import ebuka.vidplayer.core.player.EqualizerController
+import ebuka.vidplayer.core.player.FilmstripExtractor
 import ebuka.vidplayer.core.player.FrameCaptureHelper
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.LocalCastHttpServer
 import ebuka.vidplayer.core.player.MediaTechInspector
+import ebuka.vidplayer.core.player.MiniPlayerCoordinator
 import ebuka.vidplayer.core.player.NetworkCredentialStore
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.SeekPreviewExtractor
@@ -25,6 +27,8 @@ val playerCoreModule = module {
     single { PreviewPlayerController(get()) }
     single { LivePlaybackNotificationManager(androidContext()) }
     single { SeekPreviewExtractor(androidContext()) }
+    single { FilmstripExtractor(androidContext()) }
+    single { MiniPlayerCoordinator() }
     single { AmbientGlowSampler(androidContext()) }
     single { FrameCaptureHelper(androidContext()) }
     single { ChapterExtractor(androidContext()) }
