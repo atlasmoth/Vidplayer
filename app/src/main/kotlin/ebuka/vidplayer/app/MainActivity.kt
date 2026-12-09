@@ -11,6 +11,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -24,6 +25,8 @@ import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.designsystem.theme.VidplayerTheme
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.navigation.Navigator
+import ebuka.vidplayer.core.player.MiniPlayerCoordinator
+import ebuka.vidplayer.feature.player.api.PlayerKey
 import org.koin.android.ext.android.inject
 import org.koin.android.scope.AndroidScopeComponent
 import org.koin.androidx.compose.navigation3.getEntryProvider
@@ -38,6 +41,7 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
     override val scope: Scope by activityRetainedScope()
     private val navigator: Navigator by inject()
     private val preferencesRepository: PreferencesRepository by inject()
+    private val miniPlayerCoordinator: MiniPlayerCoordinator by inject()
 
     private val notificationPermissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -67,20 +71,31 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
             )
 
             VidplayerTheme(dynamicColor = prefs.dynamicColor) {
-                NavDisplay(
-                    backStack = navigator.backStack,
-                    modifier = Modifier.fillMaxSize(),
-                    onBack = {
-                        if (!navigator.goBack()) {
-                            finish()
-                        }
-                    },
-                    entryDecorators = listOf(
-                        rememberSaveableStateHolderNavEntryDecorator(),
-                        rememberViewModelStoreNavEntryDecorator(),
-                    ),
-                    entryProvider = getEntryProvider(),
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    NavDisplay(
+                        backStack = navigator.backStack,
+                        modifier = Modifier.fillMaxSize(),
+                        onBack = {
+                            if (!navigator.goBack()) {
+                                finish()
+                            }
+                        },
+                        entryDecorators = listOf(
+                            rememberSaveableStateHolderNavEntryDecorator(),
+                            rememberViewModelStoreNavEntryDecorator(),
+                        ),
+                        entryProvider = getEntryProvider(),
+                    )
+
+                    val isOnPlayerScreen = navigator.backStack.lastOrNull() is PlayerKey
+                    FloatingMiniPlayerHost(
+                        coordinator = miniPlayerCoordinator,
+                        visible = !isOnPlayerScreen,
+                        onExpand = { video ->
+                            navigator.goTo(PlayerKey(videoId = video.id, sourceId = video.sourceId))
+                        },
+                    )
+                }
             }
         }
     }

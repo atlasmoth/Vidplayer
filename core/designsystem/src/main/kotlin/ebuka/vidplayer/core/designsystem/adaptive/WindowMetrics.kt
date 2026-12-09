@@ -19,11 +19,15 @@ data class AdaptiveMetrics(
     val gridSpacing: Dp,
     val dockQueueSidebar: Boolean,
     val queueSidebarWidth: Dp,
+    val isTabletopMode: Boolean = false,
 )
 
 @Composable
 fun rememberAdaptiveMetrics(): AdaptiveMetrics {
-    val windowSizeClass = currentWindowAdaptiveInfoV2().windowSizeClass
+    val adaptiveInfo = currentWindowAdaptiveInfoV2()
+    val windowSizeClass = adaptiveInfo.windowSizeClass
+    val isTabletop = adaptiveInfo.windowPosture.isTabletop
+
     val formFactor = when {
         windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND) ->
             FormFactor.EXPANDED
@@ -40,6 +44,7 @@ fun rememberAdaptiveMetrics(): AdaptiveMetrics {
             gridSpacing = 12.dp,
             dockQueueSidebar = false,
             queueSidebarWidth = 320.dp,
+            isTabletopMode = isTabletop,
         )
         FormFactor.MEDIUM -> AdaptiveMetrics(
             formFactor = FormFactor.MEDIUM,
@@ -48,6 +53,7 @@ fun rememberAdaptiveMetrics(): AdaptiveMetrics {
             gridSpacing = 16.dp,
             dockQueueSidebar = true,
             queueSidebarWidth = 340.dp,
+            isTabletopMode = isTabletop,
         )
         FormFactor.EXPANDED -> AdaptiveMetrics(
             formFactor = FormFactor.EXPANDED,
@@ -56,6 +62,7 @@ fun rememberAdaptiveMetrics(): AdaptiveMetrics {
             gridSpacing = 18.dp,
             dockQueueSidebar = true,
             queueSidebarWidth = 390.dp,
+            isTabletopMode = isTabletop,
         )
     }
 }
