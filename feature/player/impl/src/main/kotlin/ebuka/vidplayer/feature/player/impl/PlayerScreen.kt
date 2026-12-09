@@ -1071,7 +1071,7 @@ private fun VideoStage(
                         )
                         .navigationBarsPadding()
                         .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     val durationMs = state.durationMs.coerceAtLeast(1L)
                     val shownPositionMs = if (isSliderScrubbing) sliderPositionMs else state.positionMs
@@ -1087,6 +1087,83 @@ private fun VideoStage(
                                 chapterTitle = findChapterTitle(state.chapters, sliderPositionMs),
                             )
                         }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = VideoFormats.formatDurationMs(shownPositionMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(30.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Slider(
+                                value = shownPositionMs.coerceIn(0L, durationMs).toFloat(),
+                                onValueChange = { onSliderScrubChange(it.toLong()) },
+                                onValueChangeFinished = onSliderScrubFinish,
+                                valueRange = 0f..durationMs.toFloat(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(28.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                                ),
+                            )
+                            if (state.chapters.isNotEmpty() || state.abLoop.startMs != null) {
+                                val accentColor = MaterialTheme.colorScheme.tertiary
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 10.dp)
+                                        .height(10.dp),
+                                ) {
+                                    val w = size.width
+                                    val midY = size.height / 2f
+                                    state.chapters.forEach { ch ->
+                                        if (ch.startMs > 0L && ch.startMs < durationMs) {
+                                            val x = (ch.startMs.toFloat() / durationMs.toFloat()) * w
+                                            drawLine(
+                                                color = Color.White.copy(alpha = 0.78f),
+                                                start = Offset(x, midY - 4.dp.toPx()),
+                                                end = Offset(x, midY + 4.dp.toPx()),
+                                                strokeWidth = 2.dp.toPx(),
+                                            )
+                                        }
+                                    }
+                                    val aMs = state.abLoop.startMs
+                                    val bMs = state.abLoop.endMs
+                                    if (aMs != null) {
+                                        val ax = (aMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()) * w
+                                        drawCircle(accentColor, radius = 3.5.dp.toPx(), center = Offset(ax, midY))
+                                        if (bMs != null && bMs > aMs) {
+                                            val bx = (bMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()) * w
+                                            drawLine(
+                                                color = accentColor.copy(alpha = 0.85f),
+                                                start = Offset(ax, midY),
+                                                end = Offset(bx, midY),
+                                                strokeWidth = 3.dp.toPx(),
+                                            )
+                                            drawCircle(accentColor, radius = 3.5.dp.toPx(), center = Offset(bx, midY))
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text(
+                            text = VideoFormats.formatDurationMs(state.durationMs),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.75f),
+                        )
                     }
 
                     Box(
@@ -1204,83 +1281,6 @@ private fun VideoStage(
                                 )
                             }
                         }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = VideoFormats.formatDurationMs(shownPositionMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                        )
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(30.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Slider(
-                                value = shownPositionMs.coerceIn(0L, durationMs).toFloat(),
-                                onValueChange = { onSliderScrubChange(it.toLong()) },
-                                onValueChangeFinished = onSliderScrubFinish,
-                                valueRange = 0f..durationMs.toFloat(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(28.dp),
-                                colors = SliderDefaults.colors(
-                                    thumbColor = MaterialTheme.colorScheme.primary,
-                                    activeTrackColor = MaterialTheme.colorScheme.primary,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
-                                ),
-                            )
-                            if (state.chapters.isNotEmpty() || state.abLoop.startMs != null) {
-                                val accentColor = MaterialTheme.colorScheme.tertiary
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 10.dp)
-                                        .height(10.dp),
-                                ) {
-                                    val w = size.width
-                                    val midY = size.height / 2f
-                                    state.chapters.forEach { ch ->
-                                        if (ch.startMs > 0L && ch.startMs < durationMs) {
-                                            val x = (ch.startMs.toFloat() / durationMs.toFloat()) * w
-                                            drawLine(
-                                                color = Color.White.copy(alpha = 0.78f),
-                                                start = Offset(x, midY - 4.dp.toPx()),
-                                                end = Offset(x, midY + 4.dp.toPx()),
-                                                strokeWidth = 2.dp.toPx(),
-                                            )
-                                        }
-                                    }
-                                    val aMs = state.abLoop.startMs
-                                    val bMs = state.abLoop.endMs
-                                    if (aMs != null) {
-                                        val ax = (aMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()) * w
-                                        drawCircle(accentColor, radius = 3.5.dp.toPx(), center = Offset(ax, midY))
-                                        if (bMs != null && bMs > aMs) {
-                                            val bx = (bMs.coerceIn(0L, durationMs).toFloat() / durationMs.toFloat()) * w
-                                            drawLine(
-                                                color = accentColor.copy(alpha = 0.85f),
-                                                start = Offset(ax, midY),
-                                                end = Offset(bx, midY),
-                                                strokeWidth = 3.dp.toPx(),
-                                            )
-                                            drawCircle(accentColor, radius = 3.5.dp.toPx(), center = Offset(bx, midY))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Text(
-                            text = VideoFormats.formatDurationMs(state.durationMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White.copy(alpha = 0.75f),
-                        )
                     }
                 }
             }
