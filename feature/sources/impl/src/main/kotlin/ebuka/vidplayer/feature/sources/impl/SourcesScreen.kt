@@ -1,6 +1,8 @@
 package ebuka.vidplayer.feature.sources.impl
 
 import android.Manifest
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -10,6 +12,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +29,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Cloud
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
@@ -39,11 +44,17 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Lan
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdStorage
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.WifiTethering
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -110,8 +121,11 @@ fun SourcesScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showServerDialog by rememberSaveable { mutableStateOf(false) }
+    var showSmbDialog by rememberSaveable { mutableStateOf(false) }
+    var showWebDavDialog by rememberSaveable { mutableStateOf(false) }
     var showFolderBrowserDialog by rememberSaveable { mutableStateOf(false) }
     var pendingAddDownloads by rememberSaveable { mutableStateOf(false) }
+    val fragmentActivity = remember(context) { context.findFragmentActivity() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
     val folderPicker = rememberLauncherForActivityResult(
@@ -271,6 +285,8 @@ fun SourcesScreen(
                                 },
                                 onGrantAllFilesAccess = openAllFilesAccessSettings,
                                 onOpenServerDialog = { showServerDialog = true },
+                                onOpenSmbDialog = { showSmbDialog = true },
+                                onOpenWebDavDialog = { showWebDavDialog = true },
                             )
                         }
                         item {
@@ -282,6 +298,18 @@ fun SourcesScreen(
                                     viewModel.selectSource(it)
                                     onOpenLibrary(it)
                                 },
+                                onToggleLock = { src ->
+                                    if (src.isLocked && fragmentActivity != null) {
+                                        viewModel.vaultManager.authenticate(
+                                            activity = fragmentActivity,
+                                            title = "Unlock ${src.name}",
+                                            subtitle = "Authenticate to remove folder lock",
+                                            onSuccess = { viewModel.toggleSourceLocked(src) },
+                                        )
+                                    } else {
+                                        viewModel.toggleSourceLocked(src)
+                                    }
+                                },
                                 onSync = viewModel::syncSource,
                                 onRemove = viewModel::removeSource,
                             )
@@ -292,6 +320,12 @@ fun SourcesScreen(
                         contentPadding = PaddingValues(top = 12.dp, bottom = 36.dp),
                         verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
+                        item {
+                            WifiTransferCard(
+                                wifiState = state.wifiTransfer,
+                                onToggle = viewModel::toggleWifiTransfer,
+                            )
+                        }
                         item {
                             PreferencesSection(
                                 state = state,
@@ -306,6 +340,8 @@ fun SourcesScreen(
                                 onToggleAutoPlay = viewModel::setAutoPlayNext,
                                 onToggleDynamicColor = viewModel::setDynamicColor,
                                 onSelectSeekStep = viewModel::setSeekStep,
+                                onSelectPreferredAudioLang = viewModel::setPreferredAudioLang,
+                                onSelectPreferredSubtitleLang = viewModel::setPreferredSubtitleLang,
                                 onClearCache = viewModel::clearThumbnailCache,
                             )
                         }
@@ -339,6 +375,8 @@ fun SourcesScreen(
                             },
                             onGrantAllFilesAccess = openAllFilesAccessSettings,
                             onOpenServerDialog = { showServerDialog = true },
+                            onOpenSmbDialog = { showSmbDialog = true },
+                            onOpenWebDavDialog = { showWebDavDialog = true },
                         )
                     }
                     item {
@@ -350,8 +388,26 @@ fun SourcesScreen(
                                 viewModel.selectSource(it)
                                 onOpenLibrary(it)
                             },
+                            onToggleLock = { src ->
+                                if (src.isLocked && fragmentActivity != null) {
+                                    viewModel.vaultManager.authenticate(
+                                        activity = fragmentActivity,
+                                        title = "Unlock ${src.name}",
+                                        subtitle = "Authenticate to remove folder lock",
+                                        onSuccess = { viewModel.toggleSourceLocked(src) },
+                                    )
+                                } else {
+                                    viewModel.toggleSourceLocked(src)
+                                }
+                            },
                             onSync = viewModel::syncSource,
                             onRemove = viewModel::removeSource,
+                        )
+                    }
+                    item {
+                        WifiTransferCard(
+                            wifiState = state.wifiTransfer,
+                            onToggle = viewModel::toggleWifiTransfer,
                         )
                     }
                     item {
@@ -368,6 +424,8 @@ fun SourcesScreen(
                             onToggleAutoPlay = viewModel::setAutoPlayNext,
                             onToggleDynamicColor = viewModel::setDynamicColor,
                             onSelectSeekStep = viewModel::setSeekStep,
+                            onSelectPreferredAudioLang = viewModel::setPreferredAudioLang,
+                            onSelectPreferredSubtitleLang = viewModel::setPreferredSubtitleLang,
                             onClearCache = viewModel::clearThumbnailCache,
                         )
                     }
@@ -383,6 +441,28 @@ fun SourcesScreen(
             onConnect = { url, name ->
                 viewModel.onAddVidsServer(url, name)
                 showServerDialog = false
+            },
+        )
+    }
+
+    if (showSmbDialog) {
+        SmbShareDialog(
+            isConnecting = state.isConnectingServer,
+            onDismiss = { if (!state.isConnectingServer) showSmbDialog = false },
+            onConnect = { host, share, subPath, name, user, pass ->
+                viewModel.onAddSmbShare(host, share, subPath, name, user, pass)
+                showSmbDialog = false
+            },
+        )
+    }
+
+    if (showWebDavDialog) {
+        WebDavServerDialog(
+            isConnecting = state.isConnectingServer,
+            onDismiss = { if (!state.isConnectingServer) showWebDavDialog = false },
+            onConnect = { url, name, user, pass ->
+                viewModel.onAddWebDavServer(url, name, user, pass)
+                showWebDavDialog = false
             },
         )
     }
@@ -414,6 +494,8 @@ private fun AddSourceActionsCard(
     onBrowseDeviceFolders: () -> Unit,
     onGrantAllFilesAccess: () -> Unit,
     onOpenServerDialog: () -> Unit,
+    onOpenSmbDialog: () -> Unit,
+    onOpenWebDavDialog: () -> Unit,
 ) {
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
@@ -482,6 +564,29 @@ private fun AddSourceActionsCard(
                     Text("Vids server")
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedButton(
+                    onClick = onOpenSmbDialog,
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.Lan, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("SMB / NAS")
+                }
+                OutlinedButton(
+                    onClick = onOpenWebDavDialog,
+                    modifier = Modifier.weight(1f),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("WebDAV")
+                }
+            }
 
             if (!state.hasAllFilesAccess) {
                 Surface(
@@ -546,6 +651,7 @@ private fun SavedSourcesSection(
     activeSourceId: String?,
     syncingIds: Set<String>,
     onSelect: (String?) -> Unit,
+    onToggleLock: (MediaSource) -> Unit,
     onSync: (String) -> Unit,
     onRemove: (String) -> Unit,
 ) {
@@ -631,12 +737,16 @@ private fun SavedSourcesSection(
                         if (source.name.equals("Downloads", ignoreCase = true)) Icons.Rounded.Download
                         else Icons.Rounded.FolderOpen
                     MediaSourceType.VIDS_SERVER -> Icons.Rounded.Dns
+                    MediaSourceType.SMB_SHARE -> Icons.Rounded.Lan
+                    MediaSourceType.WEBDAV_SERVER -> Icons.Rounded.Cloud
                 }
                 val typeLabel = when (source.type) {
                     MediaSourceType.LOCAL_FOLDER -> "Internal storage"
                     MediaSourceType.EXTERNAL_STORAGE -> "SD / USB drive"
                     MediaSourceType.FILESYSTEM_FOLDER -> "Device storage"
                     MediaSourceType.VIDS_SERVER -> "Vids LAN server"
+                    MediaSourceType.SMB_SHARE -> "SMB / NAS share"
+                    MediaSourceType.WEBDAV_SERVER -> "WebDAV server"
                 }
 
                 Surface(
@@ -698,6 +808,14 @@ private fun SavedSourcesSection(
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        IconButton(onClick = { onToggleLock(source) }) {
+                            Icon(
+                                imageVector = if (source.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+                                contentDescription = if (source.isLocked) "Unlock folder" else "Lock folder",
+                                tint = if (source.isLocked) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (isSyncing) {
                             LoadingIndicator(modifier = Modifier.size(28.dp))
                         } else {
@@ -720,6 +838,94 @@ private fun SavedSourcesSection(
 }
 
 @Composable
+private fun WifiTransferCard(
+    wifiState: ebuka.vidplayer.core.model.WifiTransferState,
+    onToggle: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(
+            1.dp,
+            if (wifiState.isRunning) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            else MaterialTheme.colorScheme.outlineVariant,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        Icons.Rounded.WifiTethering,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                    Column {
+                        Text("Wi-Fi File Transfer", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (wifiState.isRunning) "Drop videos from any browser on your LAN"
+                            else "Send videos wirelessly from Mac or PC",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Switch(
+                    checked = wifiState.isRunning,
+                    onCheckedChange = { onToggle() },
+                )
+            }
+
+            val wifiErr = wifiState.errorMessage
+            if (wifiState.isRunning && wifiState.serverUrl != null) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = "Open in browser: ${wifiState.serverUrl}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        )
+                        if (wifiState.uploadedCount > 0) {
+                            Text(
+                                text = "${wifiState.uploadedCount} uploaded · latest: ${wifiState.lastUploadedFile.orEmpty()}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                            )
+                        }
+                    }
+                }
+            } else if (wifiErr != null) {
+                Text(
+                    text = wifiErr,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun PreferencesSection(
     state: SourcesUiState,
     onSelectDisplayMode: (PlayerDisplayMode) -> Unit,
@@ -728,6 +934,8 @@ private fun PreferencesSection(
     onToggleAutoPlay: (Boolean) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onSelectSeekStep: (Int) -> Unit,
+    onSelectPreferredAudioLang: (String) -> Unit,
+    onSelectPreferredSubtitleLang: (String) -> Unit,
     onClearCache: () -> Unit,
 ) {
     Surface(
@@ -812,6 +1020,43 @@ private fun PreferencesSection(
                             selected = state.preferences.seekStepSeconds == seconds,
                             onClick = { onSelectSeekStep(seconds) },
                             label = { Text("${seconds}s") },
+                            shape = CircleShape,
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+
+            val langOptions = listOf("" to "Auto", "en" to "EN", "es" to "ES", "fr" to "FR", "de" to "DE", "ja" to "JA", "ko" to "KO")
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Preferred audio language", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    langOptions.forEach { (code, label) ->
+                        FilterChip(
+                            selected = state.preferences.preferredAudioLang == code,
+                            onClick = { onSelectPreferredAudioLang(code) },
+                            label = { Text(label) },
+                            shape = CircleShape,
+                        )
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Preferred subtitle language", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    langOptions.forEach { (code, label) ->
+                        FilterChip(
+                            selected = state.preferences.preferredSubtitleLang == code,
+                            onClick = { onSelectPreferredSubtitleLang(code) },
+                            label = { Text(label) },
                             shape = CircleShape,
                         )
                     }
@@ -1063,4 +1308,150 @@ private fun VidsServerDialog(
             }
         },
     )
+}
+
+@Composable
+private fun SmbShareDialog(
+    isConnecting: Boolean,
+    onDismiss: () -> Unit,
+    onConnect: (host: String, share: String, subPath: String, name: String, user: String, pass: String) -> Unit,
+) {
+    var host by rememberSaveable { mutableStateOf("192.168.1.100") }
+    var share by rememberSaveable { mutableStateOf("Videos") }
+    var subPath by rememberSaveable { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Connect SMB / NAS Share") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = host,
+                    onValueChange = { host = it },
+                    label = { Text("Host or IP") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = share,
+                    onValueChange = { share = it },
+                    label = { Text("Share name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = subPath,
+                    onValueChange = { subPath = it },
+                    label = { Text("Subfolder (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username (blank for guest)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Display name (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConnect(host, share, subPath, name, username, password) },
+                enabled = host.isNotBlank() && share.isNotBlank() && !isConnecting,
+                shape = CircleShape,
+            ) {
+                Text("Connect")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isConnecting) { Text("Cancel") }
+        },
+    )
+}
+
+@Composable
+private fun WebDavServerDialog(
+    isConnecting: Boolean,
+    onDismiss: () -> Unit,
+    onConnect: (url: String, name: String, user: String, pass: String) -> Unit,
+) {
+    var url by rememberSaveable { mutableStateOf("https://") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Connect WebDAV Server") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("WebDAV URL") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Username (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password (optional)") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Display name (optional)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConnect(url, name, username, password) },
+                enabled = url.isNotBlank() && !isConnecting,
+                shape = CircleShape,
+            ) {
+                Text("Connect")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isConnecting) { Text("Cancel") }
+        },
+    )
+}
+
+private tailrec fun Context.findFragmentActivity(): FragmentActivity? = when (this) {
+    is FragmentActivity -> this
+    is ContextWrapper -> baseContext.findFragmentActivity()
+    else -> null
 }

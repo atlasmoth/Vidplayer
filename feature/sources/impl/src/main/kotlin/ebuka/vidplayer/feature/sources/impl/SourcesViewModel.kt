@@ -6,13 +6,18 @@ import androidx.lifecycle.viewModelScope
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.fs.StorageDirectory
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
+import ebuka.vidplayer.core.data.network.WifiTransferServer
 import ebuka.vidplayer.core.data.repository.LibraryRepository
+import ebuka.vidplayer.core.data.security.BiometricVaultManager
 import ebuka.vidplayer.core.data.work.WorkScheduler
 import ebuka.vidplayer.core.model.MediaSource
+import ebuka.vidplayer.core.model.NetworkCredentials
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.VideoFormats
+import ebuka.vidplayer.core.model.WifiTransferState
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
+import ebuka.vidplayer.core.player.NetworkCredentialStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -25,6 +30,7 @@ import kotlinx.coroutines.launch
 data class SourcesUiState(
     val sources: List<MediaSource> = emptyList(),
     val preferences: PlayerPreferences = PlayerPreferences(),
+    val wifiTransfer: WifiTransferState = WifiTransferState(),
     val syncingSourceIds: Set<String> = emptySet(),
     val isConnectingServer: Boolean = false,
     val includeSubfolders: Boolean = true,
@@ -56,6 +62,9 @@ class SourcesViewModel(
     private val filesystemScanner: FilesystemVideoScanner,
     private val liveNotificationManager: LivePlaybackNotificationManager,
     private val workScheduler: WorkScheduler,
+    private val wifiTransferServer: WifiTransferServer,
+    private val credentialStore: NetworkCredentialStore,
+    val vaultManager: BiometricVaultManager,
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(SourcesLocalState())
@@ -63,11 +72,13 @@ class SourcesViewModel(
     val uiState: StateFlow<SourcesUiState> = combine(
         libraryRepository.observeSources(),
         preferencesRepository.preferences,
+        wifiTransferServer.state,
         localState,
-    ) { sources, prefs, local ->
+    ) { sources, prefs, wifi, local ->
         SourcesUiState(
             sources = sources,
             preferences = prefs,
+            wifiTransfer = wifi,
             syncingSourceIds = local.syncingSourceIds,
             isConnectingServer = local.isConnectingServer,
             includeSubfolders = local.includeSubfolders,
@@ -181,6 +192,116 @@ class SourcesViewModel(
         }
     }
 
+    fun onAddSmbShare(
+        host: String,
+        share: String,
+        subPath: String,
+        displayName: String,
+        username: String,
+        password: String,
+    ) {
+        if (host.isBlank() || share.isBlank()) return
+        val creds = NetworkCredentials(username = username.trim(), password = password)
+        if (creds.username.isNotBlank()) {
+            credentialStore.put(host.trim().removePrefix("smb://").substringBefore(':'), creds)
+        }
+        viewModelScope.launch {
+            localState.update { it.copy(isConnectingServer = true) }
+            val result = libraryRepository.addSmbSource(
+                host = host,
+                share = share,
+                subPath = subPath,
+                displayName = displayName.ifBlank { null },
+                credentials = creds,
+            )
+            result.fold(
+                onSuccess = { source ->
+                    localState.update {
+                        it.copy(
+                            isConnectingServer = false,
+                            snackbarMessage = "Connected SMB ${source.name} (${source.videoCount} videos)",
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    localState.update {
+                        it.copy(
+                            isConnectingServer = false,
+                            snackbarMessage = "SMB connection failed: ${error.message ?: "check credentials"}",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun onAddWebDavServer(
+        url: String,
+        displayName: String,
+        username: String,
+        password: String,
+    ) {
+        if (url.isBlank()) return
+        val creds = NetworkCredentials(username = username.trim(), password = password)
+        val parsedHost = Uri.parse(
+            if (url.contains("://")) url.trim() else "http://${url.trim()}",
+        ).host
+        if (parsedHost != null && creds.username.isNotBlank()) {
+            credentialStore.put(parsedHost, creds)
+        }
+        viewModelScope.launch {
+            localState.update { it.copy(isConnectingServer = true) }
+            val result = libraryRepository.addWebDavSource(
+                rawUrl = url,
+                displayName = displayName.ifBlank { null },
+                credentials = creds,
+            )
+            result.fold(
+                onSuccess = { source ->
+                    localState.update {
+                        it.copy(
+                            isConnectingServer = false,
+                            snackbarMessage = "Connected WebDAV ${source.name} (${source.videoCount} videos)",
+                        )
+                    }
+                },
+                onFailure = { error ->
+                    localState.update {
+                        it.copy(
+                            isConnectingServer = false,
+                            snackbarMessage = "WebDAV failed: ${error.message ?: "check URL & credentials"}",
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    fun toggleSourceLocked(source: MediaSource) {
+        val nextLocked = !source.isLocked
+        viewModelScope.launch {
+            libraryRepository.setSourceLocked(source.id, nextLocked)
+            if (nextLocked) {
+                vaultManager.lockSource(source.id)
+            } else {
+                vaultManager.markUnlocked(source.id)
+            }
+            localState.update {
+                it.copy(
+                    snackbarMessage = if (nextLocked) {
+                        "\"${source.name}\" locked with biometric vault"
+                    } else {
+                        "\"${source.name}\" unlocked"
+                    },
+                )
+            }
+        }
+    }
+
+    fun toggleWifiTransfer() {
+        wifiTransferServer.toggle()
+    }
+
     fun selectSource(sourceId: String?) {
         viewModelScope.launch {
             preferencesRepository.setActiveSourceId(sourceId)
@@ -213,6 +334,7 @@ class SourcesViewModel(
         viewModelScope.launch {
             val activeId = uiState.value.preferences.activeSourceId
             libraryRepository.removeSource(sourceId)
+            vaultManager.lockSource(sourceId)
             if (activeId == sourceId) {
                 preferencesRepository.setActiveSourceId(null)
             }
@@ -249,6 +371,16 @@ class SourcesViewModel(
 
     fun setSeekStep(seconds: Int) {
         viewModelScope.launch { preferencesRepository.setSeekStepSeconds(seconds) }
+    }
+
+    fun setPreferredAudioLang(lang: String) {
+        val currentSub = uiState.value.preferences.preferredSubtitleLang
+        viewModelScope.launch { preferencesRepository.setPreferredLanguages(lang, currentSub) }
+    }
+
+    fun setPreferredSubtitleLang(lang: String) {
+        val currentAudio = uiState.value.preferences.preferredAudioLang
+        viewModelScope.launch { preferencesRepository.setPreferredLanguages(currentAudio, lang) }
     }
 
     fun consumeSnackbar() {
