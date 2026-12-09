@@ -20,9 +20,19 @@ import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
 import ebuka.vidplayer.core.model.VideoItem
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 class LibraryRepository(
@@ -36,6 +46,11 @@ class LibraryRepository(
     private val workScheduler: WorkScheduler,
     private val preferencesRepository: PreferencesRepository,
 ) {
+
+    private val repositoryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val pendingMetaMutex = Mutex()
+    private val pendingMetaUpdates = LinkedHashMap<String, Triple<String, String?, Long>>()
+    private var flushMetaJob: Job? = null
 
     fun observeSources(): Flow<List<MediaSource>> =
         sourceDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -183,13 +198,14 @@ class LibraryRepository(
             val existingById = videoDao.getForSource(sourceId).associateBy { it.id }
             val merged = scanned.map { item ->
                 val prev = existingById[item.id]
+                val diskThumb = thumbnailGenerator.findExistingCachedPath(item.id, item.modifiedAtMs)
                 if (prev != null && prev.modifiedAtMs == item.modifiedAtMs) {
                     item.copy(
-                        thumbnailPath = item.thumbnailPath ?: prev.thumbnailPath,
+                        thumbnailPath = item.thumbnailPath ?: prev.thumbnailPath ?: diskThumb,
                         durationMs = if (item.durationMs > 0L) item.durationMs else prev.durationMs,
                     )
                 } else {
-                    item
+                    item.copy(thumbnailPath = item.thumbnailPath ?: diskThumb)
                 }
             }
 
@@ -234,19 +250,55 @@ class LibraryRepository(
         }
     }
 
-    suspend fun ensureThumbnail(video: VideoItem): String? {
-        val meta = thumbnailGenerator.generateIfNeeded(video)
+    suspend fun ensureThumbnail(
+        video: VideoItem,
+        isBackgroundPreload: Boolean = false,
+    ): String? {
+        val meta = thumbnailGenerator.generateIfNeeded(video, isBackgroundPreload = isBackgroundPreload)
         if (meta.thumbnailPath != video.thumbnailPath || (meta.durationMs > 0L && meta.durationMs != video.durationMs)) {
-            videoDao.updateThumbnailAndDuration(video.id, meta.thumbnailPath, meta.durationMs)
+            enqueueMetaUpdate(video.id, meta.thumbnailPath, meta.durationMs)
         }
         return meta.thumbnailPath
     }
 
-    suspend fun preloadMissingThumbnails(batchLimit: Int) {
+    suspend fun preloadMissingThumbnails(batchLimit: Int) = coroutineScope {
         val candidates = videoDao.getMissingMetadata(batchLimit)
-        for (entity in candidates) {
-            ensureThumbnail(entity.toDomain())
+        candidates.map { entity ->
+            async(Dispatchers.IO) {
+                ensureThumbnail(entity.toDomain(), isBackgroundPreload = true)
+            }
+        }.awaitAll()
+        flushPendingMetaUpdates()
+    }
+
+    private suspend fun enqueueMetaUpdate(id: String, thumbnailPath: String?, durationMs: Long) {
+        val shouldFlushNow = pendingMetaMutex.withLock {
+            pendingMetaUpdates[id] = Triple(id, thumbnailPath, durationMs)
+            pendingMetaUpdates.size >= 12
         }
+        if (shouldFlushNow) {
+            flushPendingMetaUpdates()
+        } else {
+            scheduleMetaFlush()
+        }
+    }
+
+    private fun scheduleMetaFlush() {
+        if (flushMetaJob?.isActive == true) return
+        flushMetaJob = repositoryScope.launch {
+            delay(280L)
+            flushPendingMetaUpdates()
+        }
+    }
+
+    private suspend fun flushPendingMetaUpdates() {
+        val batch = pendingMetaMutex.withLock {
+            if (pendingMetaUpdates.isEmpty()) return
+            val copy = pendingMetaUpdates.values.toList()
+            pendingMetaUpdates.clear()
+            copy
+        }
+        videoDao.updateThumbnailsBatch(batch)
     }
 
     suspend fun clearThumbnailCache(): Long = withContext(Dispatchers.IO) {

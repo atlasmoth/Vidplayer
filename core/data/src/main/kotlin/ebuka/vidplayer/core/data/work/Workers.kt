@@ -41,7 +41,7 @@ class ThumbnailPreloadWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        repository.preloadMissingThumbnails(batchLimit = 40)
+        repository.preloadMissingThumbnails(batchLimit = 120)
         return Result.success()
     }
 }

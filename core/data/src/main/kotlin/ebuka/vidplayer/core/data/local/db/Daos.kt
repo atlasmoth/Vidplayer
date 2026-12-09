@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -49,6 +50,13 @@ interface VideoDao {
 
     @Query("UPDATE videos SET thumbnailPath = :thumbnailPath, durationMs = CASE WHEN :durationMs > 0 THEN :durationMs ELSE durationMs END WHERE id = :id")
     suspend fun updateThumbnailAndDuration(id: String, thumbnailPath: String?, durationMs: Long)
+
+    @Transaction
+    suspend fun updateThumbnailsBatch(updates: List<Triple<String, String?, Long>>) {
+        for ((id, path, durationMs) in updates) {
+            updateThumbnailAndDuration(id, path, durationMs)
+        }
+    }
 
     @Query("UPDATE videos SET durationMs = :durationMs WHERE id = :id")
     suspend fun updateDuration(id: String, durationMs: Long)
