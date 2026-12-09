@@ -4,6 +4,8 @@
 -keep class ebuka.vidplayer.core.data.network.** { *; }
 -keep class ebuka.vidplayer.core.data.work.** { *; }
 -keep class ebuka.vidplayer.feature.**.api.** { *; }
+-keep class androidx.media3.cast.DefaultCastOptionsProvider { *; }
+-keep class com.google.android.gms.cast.framework.OptionsProvider { *; }
 
 -keep,includedescriptorclasses class ebuka.vidplayer.**$$serializer { *; }
 -keepclassmembers class ebuka.vidplayer.** {
