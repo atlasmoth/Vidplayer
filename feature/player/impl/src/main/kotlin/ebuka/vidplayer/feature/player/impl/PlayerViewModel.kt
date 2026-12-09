@@ -1,7 +1,9 @@
 package ebuka.vidplayer.feature.player.impl
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,20 +19,34 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.repository.LibraryRepository
+import ebuka.vidplayer.core.model.AbLoopState
 import ebuka.vidplayer.core.model.AudioTrackOption
+import ebuka.vidplayer.core.model.CastDeviceOption
+import ebuka.vidplayer.core.model.ChapterMarker
+import ebuka.vidplayer.core.model.ClipExportState
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.ResizeMode
+import ebuka.vidplayer.core.model.SleepTimerMode
+import ebuka.vidplayer.core.model.SubtitleStyleConfig
 import ebuka.vidplayer.core.model.SubtitleTrackOption
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.player.AudioEnhancerController
+import ebuka.vidplayer.core.player.CastController
+import ebuka.vidplayer.core.player.ChapterExtractor
+import ebuka.vidplayer.core.player.DelayAudioProcessor
+import ebuka.vidplayer.core.player.FrameCaptureHelper
 import ebuka.vidplayer.core.player.LivePlaybackCommand
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
+import ebuka.vidplayer.core.player.SeekPreviewExtractor
+import ebuka.vidplayer.core.player.VideoClipExporter
 import ebuka.vidplayer.core.player.VidplayerMediaFactory
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -52,6 +68,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Collections
 import java.util.Locale
+import kotlin.math.roundToLong
 
 data class PlayerUiState(
     val activeVideo: VideoItem? = null,
@@ -64,9 +81,12 @@ data class PlayerUiState(
     val resumedFromMs: Long = 0L,
     val displayMode: PlayerDisplayMode = PlayerDisplayMode.THEATER,
     val liveNotificationsEnabled: Boolean = true,
+    val backgroundAudioEnabled: Boolean = false,
     val queueOpen: Boolean = false,
     val controlsLocked: Boolean = false,
     val playbackSpeed: Float = 1f,
+    val isSpeedBoostActive: Boolean = false,
+    val speedBoostValue: Float = 2f,
     val resizeMode: ResizeMode = ResizeMode.FIT,
     val muted: Boolean = false,
     val playerVolume: Float = 1f,
@@ -76,6 +96,20 @@ data class PlayerUiState(
     val subtitleTracks: List<SubtitleTrackOption> = emptyList(),
     val subtitlesDisabled: Boolean = false,
     val activeCues: List<Cue> = emptyList(),
+    val subtitleStyle: SubtitleStyleConfig = SubtitleStyleConfig(),
+    val audioBoostPercent: Int = 100,
+    val audioOffsetMs: Long = 0L,
+    val chapters: List<ChapterMarker> = emptyList(),
+    val abLoop: AbLoopState = AbLoopState(),
+    val sleepTimerMode: SleepTimerMode = SleepTimerMode.OFF,
+    val sleepTimerRemainingMs: Long? = null,
+    val seekPreviewBitmap: Bitmap? = null,
+    val seekPreviewPositionMs: Long = 0L,
+    val clipExportState: ClipExportState = ClipExportState(),
+    val castDevices: List<CastDeviceOption> = emptyList(),
+    val isCasting: Boolean = false,
+    val castDeviceName: String? = null,
+    val statusBannerMessage: String? = null,
     val queueQuery: String = "",
     val queueVideos: List<VideoItem> = emptyList(),
     val progressMap: Map<String, PlaybackProgress> = emptyMap(),
@@ -98,6 +132,23 @@ private data class PlaybackSnapshot(
     val subtitleTracks: List<SubtitleTrackOption> = emptyList(),
     val subtitlesDisabled: Boolean = false,
     val activeCues: List<Cue> = emptyList(),
+    val isSpeedBoostActive: Boolean = false,
+    val speedBoostValue: Float = 2f,
+    val audioOffsetMs: Long = 0L,
+    val subtitleDelayMs: Long = 0L,
+    val chapters: List<ChapterMarker> = emptyList(),
+    val abLoop: AbLoopState = AbLoopState(),
+    val sleepTimerMode: SleepTimerMode = SleepTimerMode.OFF,
+    val sleepTimerRemainingMs: Long? = null,
+    val seekPreviewPositionMs: Long = 0L,
+    val statusBannerMessage: String? = null,
+)
+
+private data class CastUiSnapshot(
+    val devices: List<CastDeviceOption> = emptyList(),
+    val isCasting: Boolean = false,
+    val connectedDeviceName: String? = null,
+    val statusMessage: String? = null,
 )
 
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
@@ -108,9 +159,18 @@ class PlayerViewModel(
     private val mediaFactory: VidplayerMediaFactory,
     private val previewController: PreviewPlayerController,
     private val liveNotificationManager: LivePlaybackNotificationManager,
+    private val seekPreviewExtractor: SeekPreviewExtractor,
+    private val frameCaptureHelper: FrameCaptureHelper,
+    private val chapterExtractor: ChapterExtractor,
+    private val audioEnhancer: AudioEnhancerController,
+    private val delayAudioProcessor: DelayAudioProcessor,
+    private val clipExporter: VideoClipExporter,
+    private val castController: CastController,
 ) : ViewModel() {
 
-    val player: ExoPlayer = mediaFactory.createMainPlayer()
+    val player: ExoPlayer = mediaFactory.createMainPlayer(
+        audioProcessors = arrayOf(delayAudioProcessor),
+    )
 
     val previewPlayer: Player?
         get() = previewController.activePlayer
@@ -124,7 +184,12 @@ class PlayerViewModel(
     private var loadedKey: PlayerKey? = null
     private var lastSavedSecond: Long = -1L
     private var positionTicker: Job? = null
+    private var chapterJob: Job? = null
+    private var bannerClearJob: Job? = null
+    private val pendingCueJobs = Collections.synchronizedList(ArrayList<Job>())
     private var pendingResumeMs: Long = 0L
+    private var preBoostSpeed: Float = 1f
+    private var sleepTimerEndElapsedMs: Long? = null
     private var liveNotificationsEnabledCache: Boolean = true
     private var currentExternalSubtitles: List<MediaItem.SubtitleConfiguration> = emptyList()
 
@@ -151,13 +216,40 @@ class PlayerViewModel(
         initialValue = emptyList(),
     )
 
+    private val castUiState = combine(
+        castController.castDevices,
+        castController.isCasting,
+        castController.connectedDeviceName,
+        castController.statusMessage,
+    ) { devices, isCasting, connectedName, message ->
+        CastUiSnapshot(devices, isCasting, connectedName, message)
+    }
+
+    private val secondaryFlows = combine(
+        libraryRepository.observeProgressMap(),
+        previewController.state,
+        clipExporter.state,
+        castUiState,
+        seekPreviewExtractor.previewBitmap,
+    ) { progressMap, preview, exportState, cast, seekPreviewBmp ->
+        SecondaryState(progressMap, preview, exportState, cast, seekPreviewBmp)
+    }
+
+    private data class SecondaryState(
+        val progressMap: Map<String, PlaybackProgress>,
+        val preview: PreviewState,
+        val exportState: ClipExportState,
+        val cast: CastUiSnapshot,
+        val seekPreviewBitmap: Bitmap?,
+    )
+
     val uiState: StateFlow<PlayerUiState> = combine(
         snapshot,
         preferencesRepository.preferences,
         queueQuery,
         queueVideos,
-        combine(libraryRepository.observeProgressMap(), previewController.state, ::Pair),
-    ) { snap, prefs: PlayerPreferences, query, queue, (progressMap, preview) ->
+        secondaryFlows,
+    ) { snap, prefs: PlayerPreferences, query, queue, secondary ->
         liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         PlayerUiState(
             activeVideo = snap.activeVideo,
@@ -170,9 +262,12 @@ class PlayerViewModel(
             resumedFromMs = snap.resumedFromMs,
             displayMode = prefs.displayMode,
             liveNotificationsEnabled = prefs.liveNotificationsEnabled,
+            backgroundAudioEnabled = prefs.backgroundAudioEnabled,
             queueOpen = snap.queueOpen,
             controlsLocked = snap.controlsLocked,
             playbackSpeed = prefs.playbackSpeed,
+            isSpeedBoostActive = snap.isSpeedBoostActive,
+            speedBoostValue = snap.speedBoostValue,
             resizeMode = prefs.resizeMode,
             muted = prefs.muted,
             playerVolume = prefs.volume,
@@ -182,10 +277,31 @@ class PlayerViewModel(
             subtitleTracks = snap.subtitleTracks,
             subtitlesDisabled = snap.subtitlesDisabled,
             activeCues = snap.activeCues,
+            subtitleStyle = SubtitleStyleConfig(
+                fontScale = prefs.subtitleFontScale,
+                backgroundOpacity = prefs.subtitleBgOpacity,
+                bottomMarginDp = prefs.subtitleBottomMarginDp,
+                delayMs = snap.subtitleDelayMs,
+            ),
+            audioBoostPercent = prefs.audioBoostPercent,
+            audioOffsetMs = snap.audioOffsetMs,
+            chapters = snap.chapters,
+            abLoop = snap.abLoop,
+            sleepTimerMode = snap.sleepTimerMode,
+            sleepTimerRemainingMs = snap.sleepTimerRemainingMs,
+            seekPreviewBitmap = secondary.seekPreviewBitmap,
+            seekPreviewPositionMs = snap.seekPreviewPositionMs,
+            clipExportState = secondary.exportState,
+            castDevices = secondary.cast.devices,
+            isCasting = secondary.cast.isCasting,
+            castDeviceName = secondary.cast.connectedDeviceName,
+            statusBannerMessage = snap.statusBannerMessage
+                ?: secondary.exportState.lastResultMessage
+                ?: secondary.cast.statusMessage,
             queueQuery = query,
             queueVideos = queue,
-            progressMap = progressMap,
-            previewState = preview,
+            progressMap = secondary.progressMap,
+            previewState = secondary.preview,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -194,15 +310,24 @@ class PlayerViewModel(
     )
 
     private val playerListener = object : Player.Listener {
+        override fun onAudioSessionIdChanged(audioSessionId: Int) {
+            audioEnhancer.attachToSession(audioSessionId)
+        }
+
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             snapshot.update { it.copy(isPlaying = isPlaying) }
-            if (!isPlaying) persistCurrentProgress()
+            if (isPlaying) {
+                player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            } else {
+                persistCurrentProgress()
+            }
             pushLiveNotification(force = true)
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             when (playbackState) {
                 Player.STATE_READY -> {
+                    audioEnhancer.attachToSession(player.audioSessionId)
                     val dur = player.duration.coerceAtLeast(0L)
                     if (pendingResumeMs > 0L) {
                         val resumeAt = pendingResumeMs
@@ -231,6 +356,12 @@ class PlayerViewModel(
                     if (videoId != null) {
                         viewModelScope.launch { libraryRepository.clearProgress(videoId) }
                     }
+                    if (snapshot.value.sleepTimerMode == SleepTimerMode.END_OF_VIDEO) {
+                        setSleepTimer(SleepTimerMode.OFF)
+                        showTransientBanner("Sleep timer paused at end of video")
+                        liveNotificationManager.cancel()
+                        return
+                    }
                     viewModelScope.launch {
                         if (!preferencesRepository.preferences.first().autoPlayNext || !playNext()) {
                             liveNotificationManager.cancel()
@@ -246,7 +377,18 @@ class PlayerViewModel(
         }
 
         override fun onCues(cueGroup: CueGroup) {
-            snapshot.update { it.copy(activeCues = cueGroup.cues) }
+            val delayMs = snapshot.value.subtitleDelayMs
+            if (delayMs <= 0L) {
+                snapshot.update { it.copy(activeCues = cueGroup.cues) }
+            } else {
+                val cuesCopy = cueGroup.cues
+                val job = viewModelScope.launch {
+                    delay(delayMs)
+                    snapshot.update { it.copy(activeCues = cuesCopy) }
+                }
+                pendingCueJobs.add(job)
+                job.invokeOnCompletion { pendingCueJobs.remove(job) }
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -314,6 +456,8 @@ class PlayerViewModel(
 
     private suspend fun openVideoInternal(video: VideoItem) {
         lastSavedSecond = -1L
+        cancelPendingCues()
+        chapterJob?.cancel()
         currentExternalSubtitles = discoverSidecarSubtitles(video.uri)
         if (video.sourceId != EXTERNAL_SOURCE_ID) {
             libraryRepository.markVideoViewed(video.id)
@@ -333,11 +477,15 @@ class PlayerViewModel(
                 audioTracks = emptyList(),
                 subtitleTracks = emptyList(),
                 activeCues = emptyList(),
+                chapters = emptyList(),
+                abLoop = AbLoopState(),
+                isSpeedBoostActive = false,
             )
         }
 
         val prefs = preferencesRepository.preferences.first()
         liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
+        audioEnhancer.setBoostPercent(prefs.audioBoostPercent)
         player.volume = if (prefs.muted) 0f else prefs.volume
         player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         val mediaItem = MediaItem.Builder()
@@ -346,8 +494,246 @@ class PlayerViewModel(
             .build()
         player.setMediaItem(mediaItem)
         player.prepare()
-        player.playWhenReady = true
+        player.playWhenReady = !castController.isCasting.value
+        seekPreviewExtractor.bind(video.uri)
         pushLiveNotification(force = true)
+
+        chapterJob = viewModelScope.launch {
+            val found = chapterExtractor.extractChapters(video.uri, video.durationMs)
+            if (snapshot.value.activeVideo?.id == video.id) {
+                snapshot.update { it.copy(chapters = found) }
+            }
+        }
+    }
+
+    fun requestSeekPreview(positionMs: Long) {
+        if (snapshot.value.activeVideo == null) return
+        snapshot.update { it.copy(seekPreviewPositionMs = positionMs) }
+        seekPreviewExtractor.requestFrameAt(positionMs)
+    }
+
+    fun clearSeekPreview() {
+        seekPreviewExtractor.clearPreview()
+    }
+
+    fun beginTemporarySpeedBoost() {
+        if (snapshot.value.isSpeedBoostActive) return
+        val current = uiState.value.playbackSpeed
+        preBoostSpeed = current
+        val boost = if (current >= 2.0f) 3.0f else 2.0f
+        player.playbackParameters = PlaybackParameters(boost)
+        snapshot.update { it.copy(isSpeedBoostActive = true, speedBoostValue = boost) }
+    }
+
+    fun endTemporarySpeedBoost() {
+        if (!snapshot.value.isSpeedBoostActive) return
+        player.playbackParameters = PlaybackParameters(preBoostSpeed)
+        snapshot.update { it.copy(isSpeedBoostActive = false) }
+    }
+
+    fun setAudioBoostPercent(percent: Int) {
+        val clamped = percent.coerceIn(100, 200)
+        audioEnhancer.attachToSession(player.audioSessionId)
+        audioEnhancer.setBoostPercent(clamped)
+        viewModelScope.launch { preferencesRepository.setAudioBoostPercent(clamped) }
+    }
+
+    fun adjustAudioOffsetMs(deltaMs: Long) {
+        val next = (snapshot.value.audioOffsetMs + deltaMs).coerceIn(-2_000L, 2_000L)
+        delayAudioProcessor.setDelayMs(next)
+        snapshot.update { it.copy(audioOffsetMs = next) }
+    }
+
+    fun resetAudioOffset() {
+        delayAudioProcessor.setDelayMs(0L)
+        snapshot.update { it.copy(audioOffsetMs = 0L) }
+    }
+
+    fun adjustSubtitleDelayMs(deltaMs: Long) {
+        val next = (snapshot.value.subtitleDelayMs + deltaMs).coerceIn(0L, 5_000L)
+        cancelPendingCues()
+        snapshot.update { it.copy(subtitleDelayMs = next) }
+    }
+
+    fun resetSubtitleDelay() {
+        cancelPendingCues()
+        snapshot.update { it.copy(subtitleDelayMs = 0L) }
+    }
+
+    fun setSubtitleFontScale(scale: Float) {
+        val cur = uiState.value.subtitleStyle
+        viewModelScope.launch {
+            preferencesRepository.setSubtitleStyle(scale, cur.backgroundOpacity, cur.bottomMarginDp)
+        }
+    }
+
+    fun setSubtitleBgOpacity(opacity: Float) {
+        val cur = uiState.value.subtitleStyle
+        viewModelScope.launch {
+            preferencesRepository.setSubtitleStyle(cur.fontScale, opacity, cur.bottomMarginDp)
+        }
+    }
+
+    fun setSubtitleBottomMarginDp(marginDp: Int) {
+        val cur = uiState.value.subtitleStyle
+        viewModelScope.launch {
+            preferencesRepository.setSubtitleStyle(cur.fontScale, cur.backgroundOpacity, marginDp)
+        }
+    }
+
+    fun toggleAbLoopPoint() {
+        val currentMs = player.currentPosition.coerceAtLeast(0L)
+        val next = snapshot.value.abLoop.withNextPoint(currentMs)
+        snapshot.update { it.copy(abLoop = next) }
+        val startMs = next.startMs
+        val endMs = next.endMs
+        val msg = when {
+            startMs != null && endMs != null && endMs > startMs ->
+                "A-B loop active (${VideoFormats.formatDurationMs(startMs)} → ${VideoFormats.formatDurationMs(endMs)})"
+            startMs != null -> "Loop point A set at ${VideoFormats.formatDurationMs(startMs)}"
+            else -> "A-B loop cleared"
+        }
+        showTransientBanner(msg)
+    }
+
+    fun setAbPointA() {
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val existingEnd = snapshot.value.abLoop.endMs?.takeIf { it > pos + 500L }
+        snapshot.update { it.copy(abLoop = AbLoopState(startMs = pos, endMs = existingEnd)) }
+        showTransientBanner("Point A set at ${VideoFormats.formatDurationMs(pos)}")
+    }
+
+    fun setAbPointB() {
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val existingStart = snapshot.value.abLoop.startMs ?: (pos - 10_000L).coerceAtLeast(0L)
+        if (pos <= existingStart + 500L) {
+            showTransientBanner("Point B must be after point A")
+            return
+        }
+        snapshot.update { it.copy(abLoop = AbLoopState(startMs = existingStart, endMs = pos)) }
+        showTransientBanner("Looping ${VideoFormats.formatDurationMs(existingStart)} → ${VideoFormats.formatDurationMs(pos)}")
+    }
+
+    fun clearAbLoop() {
+        snapshot.update { it.copy(abLoop = AbLoopState()) }
+    }
+
+    fun jumpToChapter(chapter: ChapterMarker) {
+        seekTo(chapter.startMs)
+        showTransientBanner(chapter.title)
+    }
+
+    fun stepFrame(forward: Boolean) {
+        if (player.isPlaying) {
+            player.pause()
+        }
+        val fps = player.videoFormat?.frameRate?.takeIf { it > 1f && it < 240f } ?: 30f
+        val stepMs = (1000.0 / fps.toDouble()).roundToLong().coerceIn(16L, 67L)
+        val duration = player.duration.coerceAtLeast(0L)
+        val target = (player.currentPosition + if (forward) stepMs else -stepMs)
+            .let { if (duration > 0L) it.coerceIn(0L, duration) else it.coerceAtLeast(0L) }
+        player.setSeekParameters(SeekParameters.EXACT)
+        player.seekTo(target)
+        snapshot.update { it.copy(positionMs = target) }
+    }
+
+    fun captureCurrentFrame() {
+        val video = snapshot.value.activeVideo ?: return
+        val posMs = player.currentPosition.coerceAtLeast(0L)
+        showTransientBanner("Capturing frame...")
+        viewModelScope.launch {
+            frameCaptureHelper.captureFrame(video.uri, video.title, posMs)
+                .onSuccess { savedPath -> showTransientBanner("Saved $savedPath") }
+                .onFailure { err -> showTransientBanner(err.message ?: "Could not capture frame") }
+        }
+    }
+
+    fun setBackgroundAudioEnabled(enabled: Boolean) {
+        viewModelScope.launch { preferencesRepository.setBackgroundAudioEnabled(enabled) }
+        showTransientBanner(if (enabled) "Background audio enabled" else "Background audio off")
+    }
+
+    fun setSleepTimer(mode: SleepTimerMode) {
+        when (mode) {
+            SleepTimerMode.OFF -> {
+                sleepTimerEndElapsedMs = null
+                snapshot.update { it.copy(sleepTimerMode = SleepTimerMode.OFF, sleepTimerRemainingMs = null) }
+            }
+            SleepTimerMode.END_OF_VIDEO -> {
+                sleepTimerEndElapsedMs = null
+                snapshot.update { it.copy(sleepTimerMode = SleepTimerMode.END_OF_VIDEO, sleepTimerRemainingMs = null) }
+                showTransientBanner("Sleep timer: pause at end of video")
+            }
+            else -> {
+                val dur = mode.durationMs ?: return
+                sleepTimerEndElapsedMs = SystemClock.elapsedRealtime() + dur
+                snapshot.update { it.copy(sleepTimerMode = mode, sleepTimerRemainingMs = dur) }
+                showTransientBanner("Sleep timer set for ${mode.label}")
+            }
+        }
+    }
+
+    fun exportClip() {
+        val video = snapshot.value.activeVideo ?: return
+        val duration = player.duration.coerceAtLeast(snapshot.value.durationMs)
+        val loop = snapshot.value.abLoop
+        val (startMs, endMs) = if (loop.isActive) {
+            loop.startMs!! to loop.endMs!!
+        } else {
+            val pos = player.currentPosition.coerceAtLeast(0L)
+            val start = (pos - 7_500L).coerceAtLeast(0L)
+            val end = if (duration > 0L) (start + 15_000L).coerceAtMost(duration) else start + 15_000L
+            start to end
+        }
+        clipExporter.exportClip(video.uri, video.title, startMs, endMs)
+    }
+
+    fun cancelClipExport() {
+        clipExporter.cancel()
+    }
+
+    fun startCastDiscovery() {
+        castController.startDiscovery()
+    }
+
+    fun stopCastDiscovery() {
+        castController.stopDiscovery()
+    }
+
+    fun castToDevice(routeId: String) {
+        val video = snapshot.value.activeVideo ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        if (player.isPlaying) {
+            player.pause()
+        }
+        castController.castToDevice(routeId, video, pos)
+    }
+
+    fun disconnectCast() {
+        castController.disconnect()
+    }
+
+    fun dismissStatusBanner() {
+        bannerClearJob?.cancel()
+        snapshot.update { it.copy(statusBannerMessage = null) }
+        clipExporter.clearMessage()
+        castController.clearMessage()
+    }
+
+    private fun showTransientBanner(message: String) {
+        bannerClearJob?.cancel()
+        snapshot.update { it.copy(statusBannerMessage = message) }
+        bannerClearJob = viewModelScope.launch {
+            delay(3_200L)
+            snapshot.update { it.copy(statusBannerMessage = null) }
+        }
+    }
+
+    private fun cancelPendingCues() {
+        synchronized(pendingCueJobs) {
+            pendingCueJobs.forEach { it.cancel() }
+            pendingCueJobs.clear()
+        }
     }
 
     fun selectAudioTrack(groupIndex: Int, trackIndex: Int) {
@@ -363,6 +749,7 @@ class PlayerViewModel(
     }
 
     fun selectSubtitleTrack(groupIndex: Int?, trackIndex: Int?) {
+        cancelPendingCues()
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
 
@@ -572,6 +959,12 @@ class PlayerViewModel(
     }
 
     fun togglePlayPause(): Boolean {
+        if (castController.isCasting.value) {
+            val next = !snapshot.value.isPlaying
+            castController.syncPlayPause(next)
+            snapshot.update { it.copy(isPlaying = next) }
+            return next
+        }
         return if (player.isPlaying) {
             player.pause()
             false
@@ -592,9 +985,13 @@ class PlayerViewModel(
     }
 
     fun seekTo(positionMs: Long) {
+        cancelPendingCues()
         val duration = player.duration.coerceAtLeast(0L)
         val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
         player.seekTo(target)
+        if (castController.isCasting.value) {
+            castController.syncSeek(target)
+        }
         snapshot.update { it.copy(positionMs = target) }
         pushLiveNotification(force = true)
     }
@@ -604,6 +1001,7 @@ class PlayerViewModel(
     }
 
     fun restartFromBeginning() {
+        cancelPendingCues()
         player.seekTo(0L)
         snapshot.update { it.copy(positionMs = 0L, resumedFromMs = 0L) }
         val videoId = snapshot.value.activeVideo?.id
@@ -645,6 +1043,7 @@ class PlayerViewModel(
 
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.25f, 3f)
+        preBoostSpeed = clamped
         player.playbackParameters = PlaybackParameters(clamped)
         viewModelScope.launch { preferencesRepository.setPlaybackSpeed(clamped) }
     }
@@ -771,6 +1170,8 @@ class PlayerViewModel(
         viewModelScope.launch {
             val prefs = preferencesRepository.preferences.first()
             liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
+            preBoostSpeed = prefs.playbackSpeed
+            audioEnhancer.setBoostPercent(prefs.audioBoostPercent)
             player.volume = if (prefs.muted) 0f else prefs.volume
             player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         }
@@ -783,11 +1184,38 @@ class PlayerViewModel(
                 val pos = player.currentPosition.coerceAtLeast(0L)
                 val buffered = player.bufferedPosition.coerceAtLeast(0L)
                 val dur = player.duration.coerceAtLeast(snapshot.value.durationMs)
+
+                val loop = snapshot.value.abLoop
+                if (loop.isActive && player.isPlaying && pos >= loop.endMs!!) {
+                    player.seekTo(loop.startMs!!)
+                }
+
+                var remainingSleep: Long? = snapshot.value.sleepTimerRemainingMs
+                val sleepEnd = sleepTimerEndElapsedMs
+                if (sleepEnd != null) {
+                    val left = sleepEnd - SystemClock.elapsedRealtime()
+                    if (left <= 0L) {
+                        sleepTimerEndElapsedMs = null
+                        remainingSleep = null
+                        if (player.isPlaying) player.pause()
+                        snapshot.update {
+                            it.copy(
+                                sleepTimerMode = SleepTimerMode.OFF,
+                                sleepTimerRemainingMs = null,
+                            )
+                        }
+                        showTransientBanner("Sleep timer paused playback")
+                    } else {
+                        remainingSleep = left
+                    }
+                }
+
                 snapshot.update {
                     it.copy(
                         positionMs = pos,
                         bufferedPositionMs = buffered,
                         durationMs = dur,
+                        sleepTimerRemainingMs = remainingSleep,
                     )
                 }
                 if (snapshot.value.activeVideo != null) {
@@ -798,7 +1226,7 @@ class PlayerViewModel(
                     lastSavedSecond = sec
                     persistCurrentProgress()
                 }
-                delay(250L)
+                delay(180L)
             }
         }
     }
@@ -836,9 +1264,15 @@ class PlayerViewModel(
 
     override fun onCleared() {
         positionTicker?.cancel()
+        chapterJob?.cancel()
+        bannerClearJob?.cancel()
+        cancelPendingCues()
         persistCurrentProgress()
         liveNotificationManager.cancel()
         previewController.stopPreview()
+        audioEnhancer.release()
+        seekPreviewExtractor.release()
+        castController.stopDiscovery()
         player.removeListener(playerListener)
         player.release()
         super.onCleared()
