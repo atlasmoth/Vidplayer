@@ -94,6 +94,7 @@ class PlayerViewModel(
     private val snapshot = MutableStateFlow(PlaybackSnapshot())
     private val queueQuery = MutableStateFlow("")
     private val activeSourceId = MutableStateFlow<String?>(null)
+    private val inFlightThumbnails = java.util.Collections.synchronizedSet(HashSet<String>())
 
     private var loadedKey: PlayerKey? = null
     private var lastSavedSecond: Long = -1L
@@ -422,7 +423,14 @@ class PlayerViewModel(
 
     fun ensureThumbnail(video: VideoItem) {
         if (video.thumbnailPath != null) return
-        viewModelScope.launch { libraryRepository.ensureThumbnail(video) }
+        if (!inFlightThumbnails.add(video.id)) return
+        viewModelScope.launch {
+            try {
+                libraryRepository.ensureThumbnail(video)
+            } finally {
+                inFlightThumbnails.remove(video.id)
+            }
+        }
     }
 
     fun persistCurrentProgress() {

@@ -52,17 +52,17 @@ class ThumbnailGenerator(private val context: Context) {
         return freed
     }
 
-    suspend fun generateIfNeeded(video: VideoItem): ExtractedMediaMeta {
+    suspend fun generateIfNeeded(video: VideoItem): ExtractedMediaMeta = withContext(Dispatchers.IO) {
         if (video.uri.startsWith("http://") || video.uri.startsWith("https://")) {
-            return ExtractedMediaMeta(video.thumbnailPath, video.durationMs)
+            return@withContext ExtractedMediaMeta(video.thumbnailPath, video.durationMs)
         }
 
         val targetFile = File(cacheDir, "${video.id}_${video.modifiedAtMs}.jpg")
         if (targetFile.exists() && targetFile.length() > 0L && video.durationMs > 0L) {
-            return ExtractedMediaMeta(targetFile.absolutePath, video.durationMs)
+            return@withContext ExtractedMediaMeta(targetFile.absolutePath, video.durationMs)
         }
 
-        return concurrencyGate.withPermit {
+        concurrencyGate.withPermit {
             val existingThumb = if (targetFile.exists() && targetFile.length() > 0L) {
                 targetFile.absolutePath
             } else {
@@ -74,42 +74,63 @@ class ThumbnailGenerator(private val context: Context) {
                 return@withPermit ExtractedMediaMeta(existingThumb, duration)
             }
 
-            val bitmap = extractWithMedia3(video.uri) ?: extractWithRetriever(video.uri, duration)
-            val savedPath = bitmap?.let { bmp ->
-                val scaled = scaleDown(bmp, maxDimension = 640)
-                writeJpeg(scaled, targetFile)
-                if (scaled !== bmp) scaled.recycle()
-                bmp.recycle()
-                targetFile.absolutePath
-            }
+            val savedPath = extractAndSaveWithMedia3(video.uri, targetFile)
+                ?: extractAndSaveWithRetriever(video.uri, duration, targetFile)
+
             ExtractedMediaMeta(savedPath, duration)
         }
     }
 
     @OptIn(UnstableApi::class)
-    private suspend fun extractWithMedia3(uriString: String): Bitmap? = withContext(extractorDispatcher) {
-        runCatching {
-            val mediaItem = MediaItem.fromUri(Uri.parse(uriString))
-            FrameExtractor.Builder(context, mediaItem).build().use { extractor ->
-                extractor.thumbnail.await().bitmap
-            }
-        }.getOrNull()
-    }
+    private suspend fun extractAndSaveWithMedia3(uriString: String, targetFile: File): String? =
+        withContext(extractorDispatcher) {
+            runCatching {
+                val mediaItem = MediaItem.fromUri(Uri.parse(uriString))
+                FrameExtractor.Builder(context, mediaItem).build().use { extractor ->
+                    val frame = extractor.thumbnail.await()
+                    val bmp = frame.bitmap
+                    if (bmp.isRecycled) return@use null
+                    val scaled = scaleDown(bmp, maxDimension = 640)
+                    try {
+                        writeJpeg(scaled, targetFile)
+                        targetFile.absolutePath
+                    } finally {
+                        if (scaled !== bmp && !scaled.isRecycled) scaled.recycle()
+                    }
+                }
+            }.getOrNull()
+        }
 
-    private suspend fun extractWithRetriever(uriString: String, durationMs: Long): Bitmap? =
-        withContext(Dispatchers.IO) {
-            val retriever = MediaMetadataRetriever()
+    private suspend fun extractAndSaveWithRetriever(
+        uriString: String,
+        durationMs: Long,
+        targetFile: File,
+    ): String? = withContext(Dispatchers.IO) {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, Uri.parse(uriString))
+            val sampleUs = if (durationMs > 10_000L) (durationMs * 150L) else 1_000_000L
+            val bmp = retriever.getFrameAtTime(sampleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+                ?: return@withContext null
+            if (bmp.isRecycled) return@withContext null
+            val scaled = scaleDown(bmp, maxDimension = 640)
             try {
-                retriever.setDataSource(context, Uri.parse(uriString))
-                val sampleUs = if (durationMs > 10_000L) (durationMs * 150L) else 1_000_000L
-                retriever.getFrameAtTime(sampleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                    ?: retriever.frameAtTime
-            } catch (_: Exception) {
-                null
+                writeJpeg(scaled, targetFile)
+                targetFile.absolutePath
             } finally {
-                runCatching { retriever.release() }
+                if (scaled !== bmp && !scaled.isRecycled) scaled.recycle()
+                if (!bmp.isRecycled) bmp.recycle()
+            }
+        } catch (_: Exception) {
+            null
+        } finally {
+            try {
+                retriever.release()
+            } catch (_: Exception) {
             }
         }
+    }
 
     private suspend fun extractDuration(uriString: String): Long = withContext(Dispatchers.IO) {
         val retriever = MediaMetadataRetriever()
@@ -119,7 +140,10 @@ class ThumbnailGenerator(private val context: Context) {
         } catch (_: Exception) {
             0L
         } finally {
-            runCatching { retriever.release() }
+            try {
+                retriever.release()
+            } catch (_: Exception) {
+            }
         }
     }
 
