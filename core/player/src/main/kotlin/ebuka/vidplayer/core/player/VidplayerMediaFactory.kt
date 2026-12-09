@@ -1,6 +1,7 @@
 package ebuka.vidplayer.core.player
 
 import android.content.Context
+import android.net.Uri
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -8,7 +9,9 @@ import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -23,10 +26,13 @@ import okhttp3.OkHttpClient
 class VidplayerMediaFactory(
     private val context: Context,
     private val okHttpClient: OkHttpClient,
+    private val credentialStore: NetworkCredentialStore,
 ) {
     private val dataSourceFactory: DataSource.Factory by lazy {
         val httpFactory = OkHttpDataSource.Factory(okHttpClient)
-        DefaultDataSource.Factory(context, httpFactory)
+        val defaultFactory = DefaultDataSource.Factory(context, httpFactory)
+        val networkFactory = NetworkMediaDataSource.Factory(okHttpClient, credentialStore)
+        RoutingDataSourceFactory(defaultFactory, networkFactory)
     }
 
     fun createMainPlayer(audioProcessors: Array<AudioProcessor> = emptyArray()): ExoPlayer {
@@ -43,7 +49,6 @@ class VidplayerMediaFactory(
             ): AudioSink {
                 return DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(enableFloatOutput)
-                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                     .setAudioProcessors(audioProcessors)
                     .build()
             }
@@ -71,5 +76,51 @@ class VidplayerMediaFactory(
                 volume = 0f
                 repeatMode = Player.REPEAT_MODE_ONE
             }
+    }
+
+    private class RoutingDataSourceFactory(
+        private val defaultFactory: DataSource.Factory,
+        private val networkFactory: DataSource.Factory,
+    ) : DataSource.Factory {
+        override fun createDataSource(): DataSource =
+            RoutingDataSource(defaultFactory, networkFactory)
+    }
+
+    private class RoutingDataSource(
+        private val defaultFactory: DataSource.Factory,
+        private val networkFactory: DataSource.Factory,
+    ) : DataSource {
+        private var delegate: DataSource? = null
+        private val listeners = ArrayList<TransferListener>()
+
+        override fun addTransferListener(transferListener: TransferListener) {
+            listeners += transferListener
+            delegate?.addTransferListener(transferListener)
+        }
+
+        override fun open(dataSpec: DataSpec): Long {
+            val scheme = dataSpec.uri.scheme?.lowercase()
+            val target = if (scheme == "smb" || scheme == "webdav" || scheme == "webdavs") {
+                networkFactory.createDataSource()
+            } else {
+                defaultFactory.createDataSource()
+            }
+            listeners.forEach { target.addTransferListener(it) }
+            delegate = target
+            return target.open(dataSpec)
+        }
+
+        override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+            delegate?.read(buffer, offset, length) ?: C.RESULT_END_OF_INPUT
+
+        override fun getUri(): Uri? = delegate?.uri
+
+        override fun getResponseHeaders(): Map<String, List<String>> =
+            delegate?.responseHeaders ?: emptyMap()
+
+        override fun close() {
+            delegate?.close()
+            delegate = null
+        }
     }
 }
