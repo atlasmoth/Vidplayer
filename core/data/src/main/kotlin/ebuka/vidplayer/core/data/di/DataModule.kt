@@ -60,7 +60,10 @@ val dataModule = module {
             VidplayerDatabase::class.java,
             "vidplayer.db",
         )
-            .addMigrations(VidplayerDatabase.MIGRATION_1_2)
+            .addMigrations(
+                VidplayerDatabase.MIGRATION_1_2,
+                VidplayerDatabase.MIGRATION_2_3,
+            )
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -68,6 +71,8 @@ val dataModule = module {
     single { get<VidplayerDatabase>().mediaSourceDao() }
     single { get<VidplayerDatabase>().videoDao() }
     single { get<VidplayerDatabase>().playbackProgressDao() }
+    single { get<VidplayerDatabase>().playlistDao() }
+    single { get<VidplayerDatabase>().bookmarkDao() }
 
     single { PreferencesRepository(androidContext()) }
     single { SafVideoScanner(androidContext()) }

@@ -27,6 +27,9 @@ interface MediaSourceDao {
     @Query("UPDATE media_sources SET isAvailable = :isAvailable WHERE id = :id")
     suspend fun updateAvailability(id: String, isAvailable: Boolean)
 
+    @Query("UPDATE media_sources SET isLocked = :isLocked WHERE id = :id")
+    suspend fun updateLocked(id: String, isLocked: Boolean)
+
     @Query("DELETE FROM media_sources WHERE id = :id")
     suspend fun deleteById(id: String)
 }
@@ -35,6 +38,20 @@ interface MediaSourceDao {
 interface VideoDao {
     @Query("SELECT * FROM videos WHERE (:sourceId IS NULL OR sourceId = :sourceId)")
     fun observeForSource(sourceId: String?): Flow<List<VideoEntity>>
+
+    @Query("SELECT * FROM videos WHERE isFavorite = 1 ORDER BY lastViewedAtMs DESC, createdAtMs DESC")
+    fun observeFavorites(): Flow<List<VideoEntity>>
+
+    @Query(
+        """
+        SELECT v.* FROM videos v
+        INNER JOIN playback_progress p ON v.id = p.videoId
+        WHERE p.positionMs >= 5000 AND (p.durationMs <= 0 OR p.positionMs < p.durationMs - 10000)
+        ORDER BY p.updatedAtMs DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeContinueWatching(limit: Int = 20): Flow<List<VideoEntity>>
 
     @Query("SELECT * FROM videos WHERE sourceId = :sourceId")
     suspend fun getForSource(sourceId: String): List<VideoEntity>
@@ -64,6 +81,15 @@ interface VideoDao {
     @Query("UPDATE videos SET lastViewedAtMs = :viewedAtMs WHERE id = :id")
     suspend fun updateLastViewed(id: String, viewedAtMs: Long)
 
+    @Query("UPDATE videos SET isFavorite = :isFavorite WHERE id = :id")
+    suspend fun updateFavorite(id: String, isFavorite: Boolean)
+
+    @Query("UPDATE videos SET title = :title, fileName = :fileName, uri = :uri WHERE id = :id")
+    suspend fun updateRenamed(id: String, title: String, fileName: String, uri: String)
+
+    @Query("DELETE FROM videos WHERE id = :id")
+    suspend fun deleteById(id: String)
+
     @Query("DELETE FROM videos WHERE sourceId = :sourceId")
     suspend fun deleteBySource(sourceId: String)
 
@@ -87,4 +113,58 @@ interface PlaybackProgressDao {
 
     @Query("DELETE FROM playback_progress WHERE videoId = :videoId")
     suspend fun delete(videoId: String)
+}
+
+@Dao
+interface PlaylistDao {
+    @Query(
+        """
+        SELECT p.id, p.name, p.updatedAtMs, COUNT(pv.videoId) AS videoCount
+        FROM playlists p
+        LEFT JOIN playlist_videos pv ON p.id = pv.playlistId
+        GROUP BY p.id
+        ORDER BY p.updatedAtMs DESC, p.name ASC
+        """,
+    )
+    fun observePlaylists(): Flow<List<PlaylistWithCountRow>>
+
+    @Query(
+        """
+        SELECT v.* FROM videos v
+        INNER JOIN playlist_videos pv ON v.id = pv.videoId
+        WHERE pv.playlistId = :playlistId
+        ORDER BY pv.addedAtMs ASC
+        """,
+    )
+    fun observeVideosForPlaylist(playlistId: String): Flow<List<VideoEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertPlaylist(playlist: PlaylistEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addVideo(crossRef: PlaylistVideoCrossRef)
+
+    @Query("DELETE FROM playlist_videos WHERE playlistId = :playlistId AND videoId = :videoId")
+    suspend fun removeVideo(playlistId: String, videoId: String)
+
+    @Query("DELETE FROM playlist_videos WHERE playlistId = :playlistId")
+    suspend fun clearPlaylistVideos(playlistId: String)
+
+    @Query("DELETE FROM playlists WHERE id = :playlistId")
+    suspend fun deletePlaylist(playlistId: String)
+
+    @Query("UPDATE playlists SET updatedAtMs = :updatedAtMs WHERE id = :playlistId")
+    suspend fun touchPlaylist(playlistId: String, updatedAtMs: Long)
+}
+
+@Dao
+interface BookmarkDao {
+    @Query("SELECT * FROM video_bookmarks WHERE videoId = :videoId ORDER BY positionMs ASC")
+    fun observeForVideo(videoId: String): Flow<List<VideoBookmarkEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(bookmark: VideoBookmarkEntity)
+
+    @Query("DELETE FROM video_bookmarks WHERE id = :id")
+    suspend fun deleteById(id: String)
 }

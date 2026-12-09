@@ -18,4 +18,12 @@ data class VideoItem(
     val extension: String = "",
     val mimeType: String? = null,
     val relativePath: String = "",
-)
+    val isFavorite: Boolean = false,
+) {
+    val folderPath: String
+        get() {
+            val clean = relativePath.trim('/')
+            val slash = clean.lastIndexOf('/')
+            return if (slash > 0) clean.substring(0, slash) else ""
+        }
+}

@@ -23,6 +23,7 @@ enum class ResizeMode(val label: String) {
 @Serializable
 data class PlayerPreferences(
     val activeSourceId: String? = null,
+    val libraryViewMode: LibraryViewMode = LibraryViewMode.ALL,
     val sortField: SortField = SortField.CREATED_AT,
     val sortDirection: SortDirection = SortDirection.DESC,
     val displayMode: PlayerDisplayMode = PlayerDisplayMode.THEATER,
@@ -32,6 +33,14 @@ data class PlayerPreferences(
     val subtitleFontScale: Float = 1f,
     val subtitleBgOpacity: Float = 0.72f,
     val subtitleBottomMarginDp: Int = 28,
+    val ambientGlowEnabled: Boolean = true,
+    val pictureBrightness: Float = 0f,
+    val pictureContrast: Float = 1f,
+    val pictureSaturation: Float = 1f,
+    val pictureWarmth: Float = 0f,
+    val eqPreset: EqualizerPreset = EqualizerPreset.OFF,
+    val preferredAudioLang: String = "",
+    val preferredSubtitleLang: String = "",
     val volume: Float = 1f,
     val muted: Boolean = false,
     val playbackSpeed: Float = 1f,

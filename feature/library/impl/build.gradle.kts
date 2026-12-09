@@ -15,6 +15,7 @@ dependencies {
     implementation(projects.core.player)
     implementation(projects.core.navigation)
 
+    implementation(libs.androidx.biometric)
     implementation(libs.androidx.media3.ui.compose)
     implementation(libs.coil.compose)
     implementation(libs.coil.network.ktor3)

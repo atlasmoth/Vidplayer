@@ -6,6 +6,8 @@ import androidx.room.PrimaryKey
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
 import ebuka.vidplayer.core.model.PlaybackProgress
+import ebuka.vidplayer.core.model.PlaylistItem
+import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoItem
 
 @Entity(tableName = "media_sources")
@@ -16,6 +18,8 @@ data class MediaSourceEntity(
     val type: String,
     val includeSubfolders: Boolean,
     val isAvailable: Boolean,
+    val isLocked: Boolean = false,
+    val credentialsJson: String? = null,
     val videoCount: Int,
     val lastSyncedAtMs: Long,
 ) {
@@ -26,18 +30,21 @@ data class MediaSourceEntity(
         type = runCatching { MediaSourceType.valueOf(type) }.getOrDefault(MediaSourceType.LOCAL_FOLDER),
         includeSubfolders = includeSubfolders,
         isAvailable = isAvailable,
+        isLocked = isLocked,
         videoCount = videoCount,
         lastSyncedAtMs = lastSyncedAtMs,
     )
 }
 
-fun MediaSource.toEntity(): MediaSourceEntity = MediaSourceEntity(
+fun MediaSource.toEntity(credentialsJson: String? = null): MediaSourceEntity = MediaSourceEntity(
     id = id,
     name = name,
     uri = uri,
     type = type.name,
     includeSubfolders = includeSubfolders,
     isAvailable = isAvailable,
+    isLocked = isLocked,
+    credentialsJson = credentialsJson,
     videoCount = videoCount,
     lastSyncedAtMs = lastSyncedAtMs,
 )
@@ -47,6 +54,7 @@ fun MediaSource.toEntity(): MediaSourceEntity = MediaSourceEntity(
     indices = [
         Index(value = ["sourceId"]),
         Index(value = ["title"]),
+        Index(value = ["isFavorite"]),
     ],
 )
 data class VideoEntity(
@@ -64,6 +72,7 @@ data class VideoEntity(
     val extension: String,
     val mimeType: String?,
     val relativePath: String,
+    val isFavorite: Boolean = false,
 ) {
     fun toDomain(): VideoItem = VideoItem(
         id = id,
@@ -80,6 +89,7 @@ data class VideoEntity(
         extension = extension,
         mimeType = mimeType,
         relativePath = relativePath,
+        isFavorite = isFavorite,
     )
 }
 
@@ -98,6 +108,7 @@ fun VideoItem.toEntity(): VideoEntity = VideoEntity(
     extension = extension,
     mimeType = mimeType,
     relativePath = relativePath,
+    isFavorite = isFavorite,
 )
 
 @Entity(tableName = "playback_progress")
@@ -112,5 +123,57 @@ data class PlaybackProgressEntity(
         positionMs = positionMs,
         durationMs = durationMs,
         updatedAtMs = updatedAtMs,
+    )
+}
+
+@Entity(tableName = "playlists")
+data class PlaylistEntity(
+    @PrimaryKey val id: String,
+    val name: String,
+    val updatedAtMs: Long,
+)
+
+@Entity(
+    tableName = "playlist_videos",
+    primaryKeys = ["playlistId", "videoId"],
+    indices = [Index(value = ["videoId"])],
+)
+data class PlaylistVideoCrossRef(
+    val playlistId: String,
+    val videoId: String,
+    val addedAtMs: Long,
+)
+
+data class PlaylistWithCountRow(
+    val id: String,
+    val name: String,
+    val updatedAtMs: Long,
+    val videoCount: Int,
+) {
+    fun toDomain(): PlaylistItem = PlaylistItem(
+        id = id,
+        name = name,
+        videoCount = videoCount,
+        updatedAtMs = updatedAtMs,
+    )
+}
+
+@Entity(
+    tableName = "video_bookmarks",
+    indices = [Index(value = ["videoId"])],
+)
+data class VideoBookmarkEntity(
+    @PrimaryKey val id: String,
+    val videoId: String,
+    val positionMs: Long,
+    val label: String,
+    val createdAtMs: Long,
+) {
+    fun toDomain(): VideoBookmark = VideoBookmark(
+        id = id,
+        videoId = videoId,
+        positionMs = positionMs,
+        label = label,
+        createdAtMs = createdAtMs,
     )
 }

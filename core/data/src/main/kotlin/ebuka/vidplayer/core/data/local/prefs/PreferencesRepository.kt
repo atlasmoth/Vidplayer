@@ -9,6 +9,9 @@ import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import ebuka.vidplayer.core.model.EqualizerPreset
+import ebuka.vidplayer.core.model.LibraryViewMode
+import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.ResizeMode
@@ -26,6 +29,8 @@ class PreferencesRepository(private val context: Context) {
     val preferences: Flow<PlayerPreferences> = context.preferencesDataStore.data.map { prefs ->
         PlayerPreferences(
             activeSourceId = prefs[KEY_ACTIVE_SOURCE],
+            libraryViewMode = prefs[KEY_LIBRARY_VIEW_MODE]?.let { runCatching { LibraryViewMode.valueOf(it) }.getOrNull() }
+                ?: LibraryViewMode.ALL,
             sortField = prefs[KEY_SORT_FIELD]?.let { runCatching { SortField.valueOf(it) }.getOrNull() }
                 ?: SortField.CREATED_AT,
             sortDirection = prefs[KEY_SORT_DIRECTION]?.let { runCatching { SortDirection.valueOf(it) }.getOrNull() }
@@ -38,6 +43,15 @@ class PreferencesRepository(private val context: Context) {
             subtitleFontScale = (prefs[KEY_SUB_FONT_SCALE] ?: 1f).coerceIn(0.65f, 2f),
             subtitleBgOpacity = (prefs[KEY_SUB_BG_OPACITY] ?: 0.72f).coerceIn(0f, 1f),
             subtitleBottomMarginDp = (prefs[KEY_SUB_BOTTOM_MARGIN] ?: 28).coerceIn(8, 120),
+            ambientGlowEnabled = prefs[KEY_AMBIENT_GLOW] ?: true,
+            pictureBrightness = (prefs[KEY_PIC_BRIGHTNESS] ?: 0f).coerceIn(-0.4f, 0.4f),
+            pictureContrast = (prefs[KEY_PIC_CONTRAST] ?: 1f).coerceIn(0.6f, 1.6f),
+            pictureSaturation = (prefs[KEY_PIC_SATURATION] ?: 1f).coerceIn(0f, 2f),
+            pictureWarmth = (prefs[KEY_PIC_WARMTH] ?: 0f).coerceIn(-0.4f, 0.4f),
+            eqPreset = prefs[KEY_EQ_PRESET]?.let { runCatching { EqualizerPreset.valueOf(it) }.getOrNull() }
+                ?: EqualizerPreset.OFF,
+            preferredAudioLang = prefs[KEY_PREF_AUDIO_LANG] ?: "",
+            preferredSubtitleLang = prefs[KEY_PREF_SUB_LANG] ?: "",
             volume = (prefs[KEY_VOLUME] ?: 1f).coerceIn(0f, 1f),
             muted = prefs[KEY_MUTED] ?: false,
             playbackSpeed = (prefs[KEY_PLAYBACK_SPEED] ?: 1f).coerceIn(0.25f, 3f),
@@ -54,6 +68,10 @@ class PreferencesRepository(private val context: Context) {
             if (sourceId == null) prefs.remove(KEY_ACTIVE_SOURCE)
             else prefs[KEY_ACTIVE_SOURCE] = sourceId
         }
+    }
+
+    suspend fun setLibraryViewMode(mode: LibraryViewMode) {
+        context.preferencesDataStore.edit { it[KEY_LIBRARY_VIEW_MODE] = mode.name }
     }
 
     suspend fun setSortField(field: SortField) {
@@ -88,6 +106,27 @@ class PreferencesRepository(private val context: Context) {
         }
     }
 
+    suspend fun setPictureConfig(config: PictureFilterConfig) {
+        context.preferencesDataStore.edit {
+            it[KEY_AMBIENT_GLOW] = config.ambientGlowEnabled
+            it[KEY_PIC_BRIGHTNESS] = config.brightness.coerceIn(-0.4f, 0.4f)
+            it[KEY_PIC_CONTRAST] = config.contrast.coerceIn(0.6f, 1.6f)
+            it[KEY_PIC_SATURATION] = config.saturation.coerceIn(0f, 2f)
+            it[KEY_PIC_WARMTH] = config.warmth.coerceIn(-0.4f, 0.4f)
+        }
+    }
+
+    suspend fun setEqualizerPreset(preset: EqualizerPreset) {
+        context.preferencesDataStore.edit { it[KEY_EQ_PRESET] = preset.name }
+    }
+
+    suspend fun setPreferredLanguages(audioLang: String, subtitleLang: String) {
+        context.preferencesDataStore.edit {
+            it[KEY_PREF_AUDIO_LANG] = audioLang.trim().lowercase()
+            it[KEY_PREF_SUB_LANG] = subtitleLang.trim().lowercase()
+        }
+    }
+
     suspend fun setVolume(volume: Float, muted: Boolean) {
         context.preferencesDataStore.edit {
             it[KEY_VOLUME] = volume.coerceIn(0f, 1f)
@@ -117,6 +156,7 @@ class PreferencesRepository(private val context: Context) {
 
     companion object {
         private val KEY_ACTIVE_SOURCE = stringPreferencesKey("active_source_id")
+        private val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
         private val KEY_SORT_FIELD = stringPreferencesKey("sort_field")
         private val KEY_SORT_DIRECTION = stringPreferencesKey("sort_direction")
         private val KEY_DISPLAY_MODE = stringPreferencesKey("display_mode")
@@ -126,6 +166,14 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_SUB_FONT_SCALE = floatPreferencesKey("subtitle_font_scale")
         private val KEY_SUB_BG_OPACITY = floatPreferencesKey("subtitle_bg_opacity")
         private val KEY_SUB_BOTTOM_MARGIN = intPreferencesKey("subtitle_bottom_margin_dp")
+        private val KEY_AMBIENT_GLOW = booleanPreferencesKey("ambient_glow_enabled")
+        private val KEY_PIC_BRIGHTNESS = floatPreferencesKey("pic_brightness")
+        private val KEY_PIC_CONTRAST = floatPreferencesKey("pic_contrast")
+        private val KEY_PIC_SATURATION = floatPreferencesKey("pic_saturation")
+        private val KEY_PIC_WARMTH = floatPreferencesKey("pic_warmth")
+        private val KEY_EQ_PRESET = stringPreferencesKey("eq_preset")
+        private val KEY_PREF_AUDIO_LANG = stringPreferencesKey("pref_audio_lang")
+        private val KEY_PREF_SUB_LANG = stringPreferencesKey("pref_subtitle_lang")
         private val KEY_VOLUME = floatPreferencesKey("volume")
         private val KEY_MUTED = booleanPreferencesKey("muted")
         private val KEY_PLAYBACK_SPEED = floatPreferencesKey("playback_speed")

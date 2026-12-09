@@ -10,7 +10,11 @@ dependencies {
     api(projects.core.model)
     implementation(libs.androidx.core.ktx)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.json)
     implementation(libs.okhttp)
+    implementation(libs.smbj)
+    implementation(platform(libs.ktor.bom))
+    implementation(libs.ktor.client.core)
 
     api(libs.androidx.media3.exoplayer)
     api(libs.androidx.media3.common)

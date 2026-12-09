@@ -6,11 +6,11 @@ import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
-import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.fragment.app.FragmentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -33,7 +33,7 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.scope.Scope
 
 @OptIn(KoinExperimentalAPI::class)
-class MainActivity : ComponentActivity(), AndroidScopeComponent, KoinComponent {
+class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
 
     override val scope: Scope by activityRetainedScope()
     private val navigator: Navigator by inject()
