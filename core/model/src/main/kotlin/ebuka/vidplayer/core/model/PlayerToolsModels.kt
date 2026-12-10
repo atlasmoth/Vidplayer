@@ -7,6 +7,7 @@ data class ChapterMarker(
     val title: String,
     val startMs: Long,
     val endMs: Long = 0L,
+    val isAiGenerated: Boolean = false,
 )
 
 data class AbLoopState(

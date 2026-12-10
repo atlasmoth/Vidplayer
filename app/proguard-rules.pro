@@ -7,6 +7,7 @@
 -keep class ebuka.vidplayer.core.data.local.vector.** { *; }
 -keep class io.objectbox.** { *; }
 -keep class com.google.ai.edge.litertlm.** { *; }
+-keep class com.k2fsa.sherpa.onnx.** { *; }
 -keep class ebuka.vidplayer.feature.**.api.** { *; }
 -keep class androidx.media3.cast.DefaultCastOptionsProvider { *; }
 -keep class com.google.android.gms.cast.framework.OptionsProvider { *; }

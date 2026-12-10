@@ -6,6 +6,10 @@ import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.request.get
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
+import io.ktor.http.ContentType
+import io.ktor.http.contentType
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -32,6 +36,26 @@ data class VidsPageDto(
     val items: List<VidsVideoDto> = emptyList(),
     val total: Int = 0,
     val nextCursor: String? = null,
+)
+
+@Serializable
+data class VidsProgressEntry(
+    val videoId: String,
+    val positionMs: Long,
+    val durationMs: Long = 0L,
+    val updatedAtMs: Long = 0L,
+)
+
+@Serializable
+data class VidsProgressSyncPayload(
+    val items: List<VidsProgressEntry> = emptyList(),
+)
+
+@Serializable
+data class VidsHandoffRequest(
+    val videoId: String,
+    val positionMs: Long,
+    val title: String = "",
 )
 
 class VidsApiClient(private val httpClient: HttpClient) {
@@ -82,6 +106,32 @@ class VidsApiClient(private val httpClient: HttpClient) {
         } while (cursor != null)
 
         return collected
+    }
+
+    suspend fun handoffToServer(
+        baseUrl: String,
+        remoteVideoId: String,
+        positionMs: Long,
+        title: String,
+    ): Result<Unit> = runCatching {
+        val normalized = normalizeBaseUrl(baseUrl)
+        httpClient.post("$normalized/api/handoff") {
+            contentType(ContentType.Application.Json)
+            setBody(VidsHandoffRequest(videoId = remoteVideoId, positionMs = positionMs, title = title))
+        }
+        Unit
+    }
+
+    suspend fun syncProgressWithServer(
+        baseUrl: String,
+        localEntries: List<VidsProgressEntry>,
+    ): Result<List<VidsProgressEntry>> = runCatching {
+        val normalized = normalizeBaseUrl(baseUrl)
+        val response: VidsProgressSyncPayload = httpClient.post("$normalized/api/progress/sync") {
+            contentType(ContentType.Application.Json)
+            setBody(VidsProgressSyncPayload(items = localEntries))
+        }.body()
+        response.items
     }
 
     private fun resolveRelative(baseUrl: String, path: String): String =

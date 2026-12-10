@@ -71,6 +71,10 @@ class PreferencesRepository(private val context: Context) {
                 runCatching { VisualIndexDensity.valueOf(it) }.getOrNull()
             } ?: VisualIndexDensity.BALANCED,
             visualIndexChargingOnly = prefs[KEY_VISUAL_INDEX_CHARGING_ONLY] ?: false,
+            visualIndexStage2ChargingOnly = prefs[KEY_VISUAL_INDEX_STAGE2_CHARGING_ONLY] ?: true,
+            smartCollectionsJson = prefs[KEY_SMART_COLLECTIONS_JSON] ?: "[]",
+            aiDubEnabled = prefs[KEY_AI_DUB_ENABLED] ?: false,
+            aiDubVoiceId = prefs[KEY_AI_DUB_VOICE_ID] ?: "kokoro_af_heart",
         )
     }
 
@@ -189,6 +193,22 @@ class PreferencesRepository(private val context: Context) {
         context.preferencesDataStore.edit { it[KEY_VISUAL_INDEX_CHARGING_ONLY] = chargingOnly }
     }
 
+    suspend fun setVisualIndexStage2ChargingOnly(chargingOnly: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_VISUAL_INDEX_STAGE2_CHARGING_ONLY] = chargingOnly }
+    }
+
+    suspend fun setSmartCollectionsJson(json: String) {
+        context.preferencesDataStore.edit { it[KEY_SMART_COLLECTIONS_JSON] = json }
+    }
+
+    suspend fun setAiDubEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_AI_DUB_ENABLED] = enabled }
+    }
+
+    suspend fun setAiDubVoiceId(voiceId: String) {
+        context.preferencesDataStore.edit { it[KEY_AI_DUB_VOICE_ID] = voiceId }
+    }
+
     companion object {
         private val KEY_ACTIVE_SOURCE = stringPreferencesKey("active_source_id")
         private val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
@@ -222,5 +242,9 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_VISUAL_SEARCH_ENABLED = booleanPreferencesKey("visual_search_enabled")
         private val KEY_VISUAL_INDEX_DENSITY = stringPreferencesKey("visual_index_density")
         private val KEY_VISUAL_INDEX_CHARGING_ONLY = booleanPreferencesKey("visual_index_charging_only")
+        private val KEY_VISUAL_INDEX_STAGE2_CHARGING_ONLY = booleanPreferencesKey("visual_index_stage2_charging_only")
+        private val KEY_SMART_COLLECTIONS_JSON = stringPreferencesKey("smart_collections_json")
+        private val KEY_AI_DUB_ENABLED = booleanPreferencesKey("ai_dub_enabled")
+        private val KEY_AI_DUB_VOICE_ID = stringPreferencesKey("ai_dub_voice_id")
     }
 }

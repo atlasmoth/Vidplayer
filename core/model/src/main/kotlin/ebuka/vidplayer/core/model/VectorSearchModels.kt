@@ -50,3 +50,11 @@ data class VisualSearchHit(
     val matchedTimestampMs: Long,
     val isVisualMatch: Boolean,
 )
+
+@Serializable
+data class SmartCollection(
+    val id: String,
+    val name: String,
+    val queryText: String,
+    val createdAtMs: Long = 0L,
+)

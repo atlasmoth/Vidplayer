@@ -16,3 +16,4 @@
 keystore.properties
 *.apks
 *.aab
+thirdparty/sherpa-onnx/*.aar

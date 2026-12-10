@@ -30,9 +30,11 @@ data class DuplicateVideoGroup(
     val sizeBytes: Long,
     val durationMs: Long,
     val videos: List<VideoItem>,
+    val isVisualMatch: Boolean = false,
+    val similarityPercent: Int? = null,
 ) {
     val reclaimableBytes: Long
-        get() = sizeBytes * (videos.size - 1).coerceAtLeast(0)
+        get() = if (videos.size <= 1) 0L else videos.drop(1).sumOf { it.sizeBytes.coerceAtLeast(0L) }
 }
 
 data class StorageAnalysisReport(

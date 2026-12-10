@@ -19,6 +19,7 @@ import ebuka.vidplayer.core.data.local.db.toEntity
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.network.SmbWebDavScanner
 import ebuka.vidplayer.core.data.network.VidsApiClient
+import ebuka.vidplayer.core.data.network.VidsProgressEntry
 import ebuka.vidplayer.core.data.saf.SafVideoScanner
 import ebuka.vidplayer.core.data.saf.SourceUnavailableException
 import ebuka.vidplayer.core.data.thumbnails.ThumbnailGenerator
@@ -43,6 +44,9 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -75,6 +79,9 @@ class LibraryRepository(
     private val pendingMetaMutex = Mutex()
     private val pendingMetaUpdates = LinkedHashMap<String, Triple<String, String?, Long>>()
     private var flushMetaJob: Job? = null
+
+    private val _newlySyncedVideos = MutableSharedFlow<Int>(extraBufferCapacity = 8)
+    val newlySyncedVideos: SharedFlow<Int> = _newlySyncedVideos.asSharedFlow()
 
     fun observeSources(): Flow<List<MediaSource>> =
         sourceDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -257,6 +264,67 @@ class LibraryRepository(
     suspend fun clearProgress(videoId: String) {
         progressDao.delete(videoId)
         notifyWidgetsChanged()
+    }
+
+    suspend fun handoffVideoToVidsServer(video: VideoItem, positionMs: Long): Result<String> =
+        withContext(Dispatchers.IO) {
+            val sources = sourceDao.getAll().map { it.toDomain() }
+            val vidsSource = sources.firstOrNull { it.id == video.sourceId && it.type == MediaSourceType.VIDS_SERVER }
+                ?: sources.firstOrNull { it.type == MediaSourceType.VIDS_SERVER }
+                ?: return@withContext Result.failure(IllegalStateException("Connect a Vids LAN server in Sources first"))
+
+            val remoteId = video.id.removePrefix("${vidsSource.id}_")
+            vidsApiClient.handoffToServer(
+                baseUrl = vidsSource.uri,
+                remoteVideoId = remoteId,
+                positionMs = positionMs.coerceAtLeast(0L),
+                title = video.title,
+            ).map { vidsSource.name }
+        }
+
+    suspend fun syncProgressWithVidsServers(): Result<Int> = withContext(Dispatchers.IO) {
+        val vidsSources = sourceDao.getAll()
+            .map { it.toDomain() }
+            .filter { it.type == MediaSourceType.VIDS_SERVER }
+        if (vidsSources.isEmpty()) {
+            return@withContext Result.failure(IllegalStateException("No Vids LAN server configured"))
+        }
+
+        val localAll = progressDao.getAll().associateBy { it.videoId }
+        var updatedCount = 0
+        for (source in vidsSources) {
+            val prefix = "${source.id}_"
+            val localForSource = localAll.values
+                .filter { it.videoId.startsWith(prefix) }
+                .map {
+                    VidsProgressEntry(
+                        videoId = it.videoId.removePrefix(prefix),
+                        positionMs = it.positionMs,
+                        durationMs = it.durationMs,
+                        updatedAtMs = it.updatedAtMs,
+                    )
+                }
+            val remote = vidsApiClient.syncProgressWithServer(source.uri, localForSource).getOrElse { err ->
+                return@withContext Result.failure(err)
+            }
+            for (entry in remote) {
+                val localKey = "$prefix${entry.videoId}"
+                val existing = localAll[localKey]
+                if (existing == null || entry.updatedAtMs > existing.updatedAtMs) {
+                    progressDao.upsert(
+                        PlaybackProgressEntity(
+                            videoId = localKey,
+                            positionMs = entry.positionMs,
+                            durationMs = entry.durationMs,
+                            updatedAtMs = entry.updatedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis(),
+                        ),
+                    )
+                    updatedCount++
+                }
+            }
+        }
+        if (updatedCount > 0) notifyWidgetsChanged()
+        Result.success(updatedCount)
     }
 
     private fun notifyWidgetsChanged() {
@@ -554,6 +622,10 @@ class LibraryRepository(
             )
             if (source.type in setOf(MediaSourceType.LOCAL_FOLDER, MediaSourceType.EXTERNAL_STORAGE, MediaSourceType.FILESYSTEM_FOLDER)) {
                 workScheduler.enqueueThumbnailPreload()
+            }
+            val addedCount = merged.count { it.id !in existingById }
+            if (addedCount > 0) {
+                _newlySyncedVideos.tryEmit(addedCount)
             }
             Result.success(merged.size)
         } catch (e: SourceUnavailableException) {
