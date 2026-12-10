@@ -8,9 +8,9 @@ enum class VisualIndexDensity(
     val description: String,
     val scaleFactor: Float,
 ) {
-    FAST("Fast", "2–12 frames / video", 0.5f),
-    BALANCED("Balanced", "2–36 frames / video", 1.0f),
-    DEEP("Deep", "4–60 frames / video", 2.0f),
+    FAST("Fast", "2–4 frames / video", 0.5f),
+    BALANCED("Balanced", "4–8 frames / video", 1.0f),
+    DEEP("Deep", "8–16 frames / video", 2.0f),
 }
 
 enum class VisualModelStatus {

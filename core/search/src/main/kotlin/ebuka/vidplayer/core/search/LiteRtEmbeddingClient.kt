@@ -42,18 +42,56 @@ class LiteRtEmbeddingClient(
     }
 
     suspend fun embedVideoMetadata(title: String, folderPath: String): FloatArray? = withContext(Dispatchers.Default) {
-        val cleanTitle = title.trim()
-        if (cleanTitle.isEmpty()) return@withContext null
-        val content = if (folderPath.isNotBlank()) "$cleanTitle ($folderPath)" else cleanTitle
+        val prompt = buildMetadataPrompt(title, folderPath) ?: return@withContext null
         mutex.withLock {
             val eng = ensureEngineLocked() ?: return@withLock null
             runCatching {
-                val prompt = "title: $cleanTitle | text: $content"
                 val response = eng.computeEmbedding(listOf(InputData.Text(prompt)), embedOptions)
                 normalizeIfValid(response.embedding)
             }.getOrNull()
         }
     }
+
+    suspend fun embedVideoMetadataBatch(items: List<Pair<String, String>>): List<FloatArray?> =
+        withContext(Dispatchers.Default) {
+            if (items.isEmpty()) return@withContext emptyList()
+            val prompts = items.map { (title, folder) -> buildMetadataPrompt(title, folder) }
+            val results = arrayOfNulls<FloatArray>(items.size)
+            val validIndices = ArrayList<Int>(items.size)
+            val validInputs = ArrayList<List<InputData>>(items.size)
+            for (i in prompts.indices) {
+                val p = prompts[i] ?: continue
+                validIndices += i
+                validInputs += listOf(InputData.Text(p))
+            }
+            if (validInputs.isEmpty()) return@withContext results.toList()
+
+            mutex.withLock {
+                val eng = ensureEngineLocked() ?: return@withLock results.toList()
+                var offset = 0
+                while (offset < validInputs.size) {
+                    val end = minOf(offset + MAX_TEXT_BATCH_SIZE, validInputs.size)
+                    val chunkInputs = validInputs.subList(offset, end)
+                    val batchResp = runCatching {
+                        eng.computeEmbeddingBatch(chunkInputs, embedOptions)
+                    }.getOrNull()
+
+                    if (batchResp != null && batchResp.size == chunkInputs.size) {
+                        for (j in chunkInputs.indices) {
+                            results[validIndices[offset + j]] = normalizeIfValid(batchResp[j].embedding)
+                        }
+                    } else {
+                        for (j in chunkInputs.indices) {
+                            results[validIndices[offset + j]] = runCatching {
+                                normalizeIfValid(eng.computeEmbedding(chunkInputs[j], embedOptions).embedding)
+                            }.getOrNull()
+                        }
+                    }
+                    offset = end
+                }
+            }
+            results.toList()
+        }
 
     suspend fun embedImageBytes(jpegBytes: ByteArray): FloatArray? = withContext(Dispatchers.Default) {
         if (jpegBytes.isEmpty()) return@withContext null
@@ -65,6 +103,47 @@ class LiteRtEmbeddingClient(
             }.getOrNull()
         }
     }
+
+    suspend fun embedImageBytesBatch(jpegs: List<ByteArray>): List<FloatArray?> =
+        withContext(Dispatchers.Default) {
+            if (jpegs.isEmpty()) return@withContext emptyList()
+            val results = arrayOfNulls<FloatArray>(jpegs.size)
+            val validIndices = ArrayList<Int>(jpegs.size)
+            val validInputs = ArrayList<List<InputData>>(jpegs.size)
+            for (i in jpegs.indices) {
+                val bytes = jpegs[i]
+                if (bytes.isEmpty()) continue
+                validIndices += i
+                validInputs += listOf(InputData.Image(bytes))
+            }
+            if (validInputs.isEmpty()) return@withContext results.toList()
+
+            mutex.withLock {
+                val eng = ensureEngineLocked() ?: return@withLock results.toList()
+                var offset = 0
+                while (offset < validInputs.size) {
+                    val end = minOf(offset + MAX_IMAGE_BATCH_SIZE, validInputs.size)
+                    val chunkInputs = validInputs.subList(offset, end)
+                    val batchResp = runCatching {
+                        eng.computeEmbeddingBatch(chunkInputs, embedOptions)
+                    }.getOrNull()
+
+                    if (batchResp != null && batchResp.size == chunkInputs.size) {
+                        for (j in chunkInputs.indices) {
+                            results[validIndices[offset + j]] = normalizeIfValid(batchResp[j].embedding)
+                        }
+                    } else {
+                        for (j in chunkInputs.indices) {
+                            results[validIndices[offset + j]] = runCatching {
+                                normalizeIfValid(eng.computeEmbedding(chunkInputs[j], embedOptions).embedding)
+                            }.getOrNull()
+                        }
+                    }
+                    offset = end
+                }
+            }
+            results.toList()
+        }
 
     suspend fun embedBitmap(bitmap: Bitmap): FloatArray? = withContext(Dispatchers.Default) {
         val jpegBytes = bitmapToJpegBytes(bitmap) ?: return@withContext null
@@ -80,6 +159,13 @@ class LiteRtEmbeddingClient(
             engine = null
             activeBackendLabel = "Unloaded"
         }
+    }
+
+    private fun buildMetadataPrompt(title: String, folderPath: String): String? {
+        val cleanTitle = title.trim()
+        if (cleanTitle.isEmpty()) return null
+        val content = if (folderPath.isNotBlank()) "$cleanTitle ($folderPath)" else cleanTitle
+        return "title: $cleanTitle | text: $content"
     }
 
     private fun ensureEngineLocked(): EmbeddingEngine? {
@@ -144,7 +230,7 @@ class LiteRtEmbeddingClient(
 
     private fun bitmapToJpegBytes(bitmap: Bitmap): ByteArray? {
         return try {
-            val maxDim = 384
+            val maxDim = 320
             val w = bitmap.width
             val h = bitmap.height
             if (w <= 0 || h <= 0) return null
@@ -160,7 +246,7 @@ class LiteRtEmbeddingClient(
                 bitmap
             }
             val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 85, out)
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
             if (scaled !== bitmap) scaled.recycle()
             out.toByteArray()
         } catch (_: Exception) {
@@ -170,5 +256,7 @@ class LiteRtEmbeddingClient(
 
     companion object {
         private const val VISION_TOKENS_PER_IMAGE = 70
+        private const val MAX_IMAGE_BATCH_SIZE = 8
+        private const val MAX_TEXT_BATCH_SIZE = 16
     }
 }

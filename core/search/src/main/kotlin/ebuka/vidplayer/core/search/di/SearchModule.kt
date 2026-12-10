@@ -2,6 +2,7 @@ package ebuka.vidplayer.core.search.di
 
 import ebuka.vidplayer.core.search.KeyframeSampler
 import ebuka.vidplayer.core.search.LiteRtEmbeddingClient
+import ebuka.vidplayer.core.search.ObjectBoxStoreProvider
 import ebuka.vidplayer.core.search.PlaybackYieldSignal
 import ebuka.vidplayer.core.search.VectorIndexStore
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
@@ -13,6 +14,7 @@ import org.koin.dsl.module
 
 val searchModule = module {
     single { PlaybackYieldSignal() }
+    single { ObjectBoxStoreProvider(androidContext()) }
     single { VisualModelManager(androidContext(), get()) }
     single { LiteRtEmbeddingClient(get()) }
     single { VectorIndexStore(get()) }
@@ -21,7 +23,6 @@ val searchModule = module {
         VisualIndexCoordinator(
             context = androidContext(),
             videoDao = get(),
-            embeddingDao = get(),
             preferencesRepository = get(),
             modelManager = get(),
             embeddingClient = get(),

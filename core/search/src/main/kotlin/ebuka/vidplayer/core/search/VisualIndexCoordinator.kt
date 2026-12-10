@@ -10,7 +10,6 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import ebuka.vidplayer.core.data.local.db.VideoDao
-import ebuka.vidplayer.core.data.local.db.VideoEmbeddingDao
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.model.VisualIndexProgress
 import ebuka.vidplayer.core.model.VisualModelState
@@ -40,7 +39,6 @@ data class PendingVisualFrameQuery(
 class VisualIndexCoordinator(
     private val context: Context,
     private val videoDao: VideoDao,
-    private val embeddingDao: VideoEmbeddingDao,
     private val preferencesRepository: PreferencesRepository,
     val modelManager: VisualModelManager,
     private val embeddingClient: LiteRtEmbeddingClient,
@@ -65,15 +63,14 @@ class VisualIndexCoordinator(
 
     val indexProgress: StateFlow<VisualIndexProgress> = combine(
         workerState,
-        embeddingDao.observeIndexedVideoCount(VisualModelManager.MODEL_VERSION),
+        vectorIndexStore.stats,
         videoDao.observeTotalCount(),
-        embeddingDao.observeTotalEmbeddingCount(VisualModelManager.MODEL_VERSION),
-    ) { runtime, indexed, total, embeddings ->
+    ) { runtime, stats, total ->
         VisualIndexProgress(
             isRunning = runtime.isRunning,
-            indexedVideos = indexed.coerceAtMost(total),
+            indexedVideos = stats.indexedVideos.coerceAtMost(total),
             totalVideos = total,
-            totalEmbeddings = embeddings,
+            totalEmbeddings = stats.totalEmbeddings,
             currentVideoTitle = runtime.currentVideoTitle,
             pausedForPlayback = runtime.pausedForPlayback,
             lastError = runtime.lastError,
@@ -104,7 +101,6 @@ class VisualIndexCoordinator(
         scope.launch {
             embeddingClient.release()
             modelManager.deleteModel()
-            embeddingDao.deleteAll()
             vectorIndexStore.clear()
             preferencesRepository.setVisualSearchEnabled(false)
         }
@@ -151,7 +147,6 @@ class VisualIndexCoordinator(
     fun clearIndexOnly() {
         pauseIndexing()
         scope.launch {
-            embeddingDao.deleteAll()
             vectorIndexStore.clear()
         }
     }
