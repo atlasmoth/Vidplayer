@@ -3,6 +3,8 @@ package ebuka.vidplayer.feature.player.impl
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.annotation.OptIn
@@ -66,9 +68,12 @@ import ebuka.vidplayer.core.player.VideoClipExporter
 import ebuka.vidplayer.core.player.VidplayerMediaFactory
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -227,7 +232,10 @@ class PlayerViewModel(
     val secondaryPlayer: ExoPlayer?
         get() = _secondaryPlayer
 
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var handedOffToMiniPlayer = false
+    private var closing = false
+    private var progressPersistedOnClose = false
 
     val previewPlayer: Player?
         get() = previewController.activePlayer
@@ -770,10 +778,17 @@ class PlayerViewModel(
     }
 
     fun closeDualVideo() {
-        _secondaryPlayer?.let {
-            try { it.release() } catch (_: Exception) {}
-        }
+        val sec = _secondaryPlayer
         _secondaryPlayer = null
+        if (sec != null) {
+            try {
+                sec.playWhenReady = false
+                sec.stop()
+                sec.clearMediaItems()
+            } catch (_: Exception) {
+            }
+            mainHandler.postDelayed({ runCatching { sec.release() } }, PLAYER_RELEASE_DELAY_MS)
+        }
         val vol = if (uiState.value.muted) 0f else uiState.value.playerVolume
         player.volume = vol
         snapshot.update { it.copy(dualVideo = null, dualAudioFocus = 0) }
@@ -1532,14 +1547,36 @@ class PlayerViewModel(
         }
     }
 
-    fun persistCurrentProgress() {
+    fun persistCurrentProgress(useAppScope: Boolean = false) {
         val video = snapshot.value.activeVideo ?: return
         if (video.sourceId == EXTERNAL_SOURCE_ID) return
         val pos = player.currentPosition.coerceAtLeast(0L)
         val dur = player.duration.coerceAtLeast(0L)
         if (pos < 1_000L) return
-        viewModelScope.launch {
+        val scope = if (useAppScope) closeCleanupScope else viewModelScope
+        scope.launch {
             libraryRepository.saveProgress(video.id, pos, dur)
+        }
+    }
+
+    fun prepareForClose() {
+        if (closing) return
+        closing = true
+        positionTicker?.cancel()
+        chapterJob?.cancel()
+        bannerClearJob?.cancel()
+        cancelPendingCues()
+        if (!progressPersistedOnClose) {
+            progressPersistedOnClose = true
+            persistCurrentProgress(useAppScope = true)
+        }
+        if (!handedOffToMiniPlayer) {
+            liveNotificationManager.cancel()
+            player.removeListener(playerListener)
+            player.playWhenReady = false
+            player.volume = 0f
+            player.stop()
+            player.clearMediaItems()
         }
     }
 
@@ -1675,12 +1712,9 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
-        positionTicker?.cancel()
-        chapterJob?.cancel()
-        bannerClearJob?.cancel()
-        cancelPendingCues()
-        persistCurrentProgress()
-        liveNotificationManager.cancel()
+        if (!closing) {
+            prepareForClose()
+        }
         previewController.stopPreview()
         audioEnhancer.release()
         equalizerController.release()
@@ -1690,14 +1724,19 @@ class PlayerViewModel(
         castController.stopDiscovery()
         closeDualVideo()
         if (!handedOffToMiniPlayer) {
-            player.removeListener(playerListener)
-            player.release()
+            val playerToRelease = _player
+            mainHandler.postDelayed(
+                { runCatching { playerToRelease.release() } },
+                PLAYER_RELEASE_DELAY_MS,
+            )
         }
         super.onCleared()
     }
 
     companion object {
         private const val EXTERNAL_SOURCE_ID = "__external__"
+        private const val PLAYER_RELEASE_DELAY_MS = 250L
         private val SUBTITLE_EXTENSIONS = setOf("srt", "vtt", "ass", "ssa", "ttml")
+        private val closeCleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 }

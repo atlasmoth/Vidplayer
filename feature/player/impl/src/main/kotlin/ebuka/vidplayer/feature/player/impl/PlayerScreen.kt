@@ -194,6 +194,7 @@ fun PlayerScreen(
     var trackSheetOpen by remember { mutableStateOf(false) }
     var toolsSheetOpen by remember { mutableStateOf(false) }
     var castSheetOpen by remember { mutableStateOf(false) }
+    var isClosing by remember { mutableStateOf(false) }
 
     var videoZoom by remember(state.activeVideo?.id) { mutableFloatStateOf(1f) }
     var videoPanX by remember(state.activeVideo?.id) { mutableFloatStateOf(0f) }
@@ -304,9 +305,32 @@ fun PlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val restoreWindowChrome: () -> Unit = {
+        activity?.window?.let { win ->
+            WindowCompat.getInsetsController(win, win.decorView)
+                .show(WindowInsetsCompat.Type.systemBars())
+            val params = win.attributes
+            params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                params.layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+            }
+            win.attributes = params
+        }
+    }
+
+    val handleClose: () -> Unit = {
+        if (!isClosing) {
+            isClosing = true
+            viewModel.prepareForClose()
+            restoreWindowChrome()
+            onBack()
+        }
+    }
+
     DisposableEffect(activity, isFullscreen) {
         val window = activity?.window
-        if (window != null) {
+        if (window != null && !isClosing) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -323,17 +347,8 @@ fun PlayerScreen(
             }
         }
         onDispose {
-            val win = activity?.window
-            if (win != null) {
-                WindowCompat.getInsetsController(win, win.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
-                val params = win.attributes
-                params.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    params.layoutInDisplayCutoutMode =
-                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
-                }
-                win.attributes = params
+            if (!isClosing) {
+                restoreWindowChrome()
             }
         }
     }
@@ -364,7 +379,7 @@ fun PlayerScreen(
         }
     }
 
-    BackHandler(enabled = state.queueOpen || isFullscreen || videoZoom > 1.01f) {
+    BackHandler(enabled = !isClosing) {
         when {
             state.queueOpen -> viewModel.closeQueue()
             videoZoom > 1.01f -> {
@@ -373,6 +388,7 @@ fun PlayerScreen(
                 videoPanY = 0f
             }
             isFullscreen -> viewModel.setDisplayMode(PlayerDisplayMode.THEATER)
+            else -> handleClose()
         }
     }
 
@@ -479,7 +495,7 @@ fun PlayerScreen(
                         when {
                             state.queueOpen -> viewModel.closeQueue()
                             isFullscreen -> viewModel.setDisplayMode(PlayerDisplayMode.THEATER)
-                            else -> onBack()
+                            else -> handleClose()
                         }
                         true
                     }
@@ -491,8 +507,9 @@ fun PlayerScreen(
             state = state,
             viewModel = viewModel,
             contentScale = contentScale,
-            controlsVisible = controlsVisible && !isInPip,
-            hudState = if (isInPip) GestureHudState.None else hudState,
+            controlsVisible = controlsVisible && !isInPip && !isClosing,
+            isClosing = isClosing,
+            hudState = if (isInPip || isClosing) GestureHudState.None else hudState,
             isSliderScrubbing = isSliderScrubbing,
             sliderPositionMs = sliderPositionMs,
             speedMenuExpanded = speedMenuExpanded,
@@ -548,9 +565,11 @@ fun PlayerScreen(
                 viewModel.clearSeekPreview()
                 isSliderScrubbing = false
             },
-            onBack = onBack,
+            onBack = handleClose,
             onMinimizeToMiniPlayer = {
-                if (viewModel.minimizeToMiniPlayer()) {
+                if (!isClosing && viewModel.minimizeToMiniPlayer()) {
+                    isClosing = true
+                    restoreWindowChrome()
                     onBack()
                 }
             },
@@ -744,6 +763,7 @@ private fun VideoStage(
     viewModel: PlayerViewModel,
     contentScale: ContentScale,
     controlsVisible: Boolean,
+    isClosing: Boolean,
     hudState: GestureHudState,
     isSliderScrubbing: Boolean,
     sliderPositionMs: Long,
@@ -855,115 +875,117 @@ private fun VideoStage(
         val secondaryPlayer = viewModel.secondaryPlayer
         val dualVideo = state.dualVideo
 
-        if (isTabletopMode && !isInPip && dualVideo == null) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clipToBounds(),
-                ) {
-                    ContentFrame(
-                        player = viewModel.player,
-                        contentScale = contentScale,
+        if (!isClosing) {
+            if (isTabletopMode && !isInPip && dualVideo == null) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = videoZoom * flipH
-                                scaleY = videoZoom * flipV
-                                rotationZ = rotationDeg
-                                translationX = videoPanX
-                                translationY = videoPanY
-                                renderEffect = videoRenderEffect
-                            },
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .background(Color(0xFF070C12)),
-                )
-            }
-        } else if (dualVideo != null && secondaryPlayer != null && !isInPip) {
-            Row(
-                modifier = Modifier.fillMaxSize(),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clipToBounds(),
-                ) {
-                    ContentFrame(
-                        player = viewModel.player,
-                        contentScale = contentScale,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = videoZoom * flipH
-                                scaleY = videoZoom * flipV
-                                rotationZ = rotationDeg
-                                translationX = videoPanX
-                                translationY = videoPanY
-                                renderEffect = videoRenderEffect
-                            },
-                    )
-                }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clipToBounds(),
-                ) {
-                    ContentFrame(
-                        player = secondaryPlayer,
-                        contentScale = contentScale,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                    Surface(
-                        onClick = viewModel::closeDualVideo,
-                        shape = CircleShape,
-                        color = Color(0xBB0D141C),
-                        contentColor = Color.White,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .statusBarsPadding()
-                            .padding(12.dp),
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .clipToBounds(),
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ContentFrame(
+                            player = viewModel.player,
+                            contentScale = contentScale,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = videoZoom * flipH
+                                    scaleY = videoZoom * flipV
+                                    rotationZ = rotationDeg
+                                    translationX = videoPanX
+                                    translationY = videoPanY
+                                    renderEffect = videoRenderEffect
+                                },
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(Color(0xFF070C12)),
+                    )
+                }
+            } else if (dualVideo != null && secondaryPlayer != null && !isInPip) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clipToBounds(),
+                    ) {
+                        ContentFrame(
+                            player = viewModel.player,
+                            contentScale = contentScale,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    scaleX = videoZoom * flipH
+                                    scaleY = videoZoom * flipV
+                                    rotationZ = rotationDeg
+                                    translationX = videoPanX
+                                    translationY = videoPanY
+                                    renderEffect = videoRenderEffect
+                                },
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clipToBounds(),
+                    ) {
+                        ContentFrame(
+                            player = secondaryPlayer,
+                            contentScale = contentScale,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Surface(
+                            onClick = viewModel::closeDualVideo,
+                            shape = CircleShape,
+                            color = Color(0xBB0D141C),
+                            contentColor = Color.White,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .statusBarsPadding()
+                                .padding(12.dp),
                         ) {
-                            Text(
-                                text = dualVideo.title,
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.width(120.dp),
-                            )
-                            Icon(Icons.Rounded.Close, contentDescription = "Close dual video", modifier = Modifier.size(14.dp))
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Text(
+                                    text = dualVideo.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.width(120.dp),
+                                )
+                                Icon(Icons.Rounded.Close, contentDescription = "Close dual video", modifier = Modifier.size(14.dp))
+                            }
                         }
                     }
                 }
+            } else {
+                ContentFrame(
+                    player = viewModel.player,
+                    contentScale = contentScale,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = videoZoom * flipH
+                            scaleY = videoZoom * flipV
+                            rotationZ = rotationDeg
+                            translationX = videoPanX
+                            translationY = videoPanY
+                            renderEffect = videoRenderEffect
+                        },
+                )
             }
-        } else {
-            ContentFrame(
-                player = viewModel.player,
-                contentScale = contentScale,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        scaleX = videoZoom * flipH
-                        scaleY = videoZoom * flipV
-                        rotationZ = rotationDeg
-                        translationX = videoPanX
-                        translationY = videoPanY
-                        renderEffect = videoRenderEffect
-                    },
-            )
         }
 
         if (state.isCasting && state.castDeviceName != null && !isInPip) {
