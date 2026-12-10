@@ -1,52 +1,75 @@
 # Vidplayer
 
-A modern, multi-module Android video player built in Kotlin with **Material 3 Expressive**, **Media3 (ExoPlayer 3)**, **Navigation 3**, **Koin**, **Room**, **Ktor 3**, **WorkManager**, and **Coil 3**. Designed for candybar phones, foldables (including Tabletop/Flex mode), and wide tablets.
+A modern, multi-module Android video player built in Kotlin with **Material 3 Expressive**, **Media3 (ExoPlayer 3)**, **Navigation 3**, **ObjectBox HNSW**, **LiteRT-LM**, **Sherpa-ONNX**, **Koin**, **Room**, **Ktor 3**, **WorkManager**, and **Coil 3**. Designed for candybar phones, foldables (including Tabletop/Flex mode), and wide tablets.
 
 ## Highlights
 
+### On-Device AI — Visual Search, Speech & Voice Packs (100% Offline)
+- **Multimodal Scene & Photo Search (`LiteRT-LM` + `EmbeddingGemma 2`)**: Describe any scene in natural language, pick a photo, tap **Find similar scenes** from a paused video frame, or use Android's **Open with / Share image → Vidplayer** to jump straight to matching timestamps across your entire library.
+- **Native C++ HNSW Vector Index (`ObjectBox 5.4.2`)**: Millisecond cosine-similarity graph search over 512-dimensional Matryoshka vectors with automatic stale/deleted video pruning.
+- **Two-Stage Thermal-Aware Background Indexing**:
+  - **Stage 1 (Fast Pass)**: Batched OpenCL GPU inference over cached disk thumbnails + titles makes large libraries searchable in minutes.
+  - **Stage 2 (Pipelined Deep Scenes)**: Multi-threaded keyframe decoding piped into batched GPU inference, with `PowerManager` thermal throttling/cooldown, charging-only option, playback yield, interactive search priority, and **zero-touch incremental auto-indexing** when new videos sync.
+  - Both model download and indexing run as chained long-running foreground **WorkManager** jobs (`FOREGROUND_SERVICE_DATA_SYNC`) with live progress notifications and HTTP `Range` resume.
+- **Live Smart Collections**: Pin any natural-language prompt (e.g., *"night city drives"*, *"concerts"*) into a self-updating AI collection backed by instant ObjectBox HNSW queries.
+- **Perceptual Visual Duplicate Finder**: Combines exact-size matching with ObjectBox HNSW perceptual similarity (`≥ 96%`) to catch re-encoded, resized, or renamed duplicates and keep the highest-quality copy.
+- **Automatic AI Visual Scene Chapters**: Automatically detects visual scene transitions from indexed keyframes to populate scrubber chapter ticks on videos without embedded chapters.
+- **Offline Auto-Subtitles & Spoken-Word Quote Search (`Moonshine Tiny EN`, 28 MB)**: Transcribe any video offline into synced `.srt` subtitles and automatically embed spoken segments into ObjectBox HNSW so searching a spoken quote jumps to the exact second it was said.
+- **Offline AI Subtitle Dubbing & Voice Packs (`Gradium / Kyutai Pocket TTS` + `Kokoro Studio`)**:
+  - Live subtitle dubbing with automatic original-audio ducking.
+  - Downloadable **Gradium / Kyutai Pocket TTS (93 MB)** with bundled voices and **zero-shot voice cloning** from any 10-second audio/video clip.
+  - Downloadable **Kokoro Studio (98 MB)** with 11 natural US & UK male/female narrators.
+
 ### Library & Sources
-- **Multi-Source Media Catalog**: Browse internal storage, **Downloads**, SD cards, USB OTG drives (SAF + direct filesystem), **SMB2/SMB3 NAS shares**, **WebDAV servers**, and companion **Vids LAN servers**.
-- **Adaptive Grid & Fast Thumbnails**: Single-pass hardware-scaled WebP thumbnails with visible-first priority, 4x parallel generation, batched Room writes, and automatic retries.
-- **Instant Live Previews**: Long-press or hover with an **S Pen / mouse** to trigger debounced muted live previews with horizontal hover scrubbing.
-- **Continue Watching, Subfolders, Favorites & Playlists**: Switch between `All`, `Folders` (nested tree with breadcrumbs), `Favorites`, and custom cross-folder `Playlists`, plus a **Continue Watching** shelf and Material 3 **Home Screen Widget**.
-- **Media Inspector & File Actions**: Inspect resolution, codec (HEVC/AV1/H.264/VP9), HDR10/HLG/Dolby Vision, FPS, bitrate, and audio tracks; Favorite, Playlist, Share, Rename, or Delete directly.
-- **Biometric Folder Vault**: Lock any source behind Fingerprint/Face/PIN with automatic `FLAG_SECURE` privacy shielding.
-- **Wi-Fi File Transfer, Storage Analyzer & JSON Backup**: Built-in LAN web upload server (`http://<device-ip>:8765`), duplicate/large-file/broken-entry cleaner, and portable JSON backup/restore.
+- **Unified Add Folder & All Files Access**: Requests All Files Access (`MANAGE_EXTERNAL_STORAGE`) on **Add folder** and opens an Expressive folder browser for internal storage, Downloads, Movies, DCIM, SD cards, and USB OTG drives (with a system SAF picker fallback), plus **SMB2/SMB3 NAS shares**, **WebDAV servers**, and companion **Vids LAN servers**.
+- **Adaptive Grid, List & Detailed List**: Switch views via an Expressive connected toggle group with custom scrollbars, scroll-to-top FABs, visible-first 4× parallel WebP thumbnails, and S Pen / mouse hover or long-press muted live previews.
+- **Continue Watching, Recently Watched Sidebar, Folders, Favorites & Playlists**: Clickable **Continue watching ›** drawer with Recently Watched history, nested folder tree with breadcrumbs, cross-folder playlists, and Material 3 Home Screen Widget.
+- **Media Inspector, Biometric Vault & LAN Tools**: Inspect HDR/codec/bitrate/audio tracks; lock sources behind Fingerprint/Face/PIN with `FLAG_SECURE`; built-in Wi-Fi upload server (`:8765`), JSON backup/restore, and **Vids LAN handoff & watch-progress sync**.
 
 ### Video Player
-- **Theater & Fullscreen Modes**: Ambient cinema glow synced to video colors in Theater mode, foldable Tabletop split layout, system PiP, Android Live Updates playback notification, and a **YouTube-style draggable in-app floating mini player** with zero-rebuffer handoff.
-- **Expressive Queue Sidebar**: Docked on tablets/foldables and modal on phones, auto-anchored at the active video with search, Locate button, and hover/long-press row previews.
-- **Gestures & Pro Scrubbing**: Left vertical brightness scrub, right vertical volume scrub, horizontal seek scrub, double-tap seek/play-pause, **Hold-for-2x Speed**, **Pinch-to-Zoom (`1.0x–4.0x`) & Pan**, and a **5-frame Netflix-style filmstrip scrubber** (works with touch and S Pen hover).
-- **Audio & Subtitles**: Multi-track audio switching, embedded/sidecar/external/online subtitle search & styling (size, background opacity, vertical height, delay), **Audio Boost (`100%–200%`)**, live **Audio Sync Offset (`±50ms`)**, **5/10-Band Equalizer + Night Mode DRC**, **Skip Silence**, and preferred languages.
-- **Power Tools**: **Side-by-Side Dual Video** comparison mode, **A-B Loop**, **MKV/MP4 Chapters**, **Scene Bookmarks**, **Frame-by-Frame Stepping & Lossless PNG Capture**, **Manual Rotation & Mirror Flip**, **GPU Picture/Color Controls**, **Per-Folder Playback Profiles**, **Sleep Timer**, **Background Audio**, **Quick MP4 Clip Export (`media3-transformer`)**, and **Google Cast (`media3-cast`)** with automatic LAN HTTP Range streaming for local/USB files.
+- **Theater & Fullscreen Modes**: OLED ambient cinema glow in Theater mode, foldable Tabletop split layout, system PiP, Android Live Updates playback notification, and a draggable in-app floating mini player with zero-rebuffer handoff.
+- **Expressive Queue Sidebar**: Docked on tablets/foldables and modal on phones, auto-anchored at the active video with search, Locate button, scrollbar, scroll-to-top FAB, and live row previews.
+- **Gestures & Pro Scrubbing**: Left vertical brightness scrub, right vertical volume scrub, horizontal seek scrub, double-tap seek/play-pause, **Hold-for-2× Speed**, **Pinch-to-Zoom (`1.0×–4.0×`) & Pan**, and a **5-frame Netflix-style filmstrip scrubber** (touch and S Pen hover).
+- **Audio, Subtitles & Power Tools**: Multi-track audio & subtitle switching, online subtitle search, subtitle styling & delay, **Audio Boost (`100%–200%`)**, **Audio Sync Offset**, **5/10-Band EQ + Night Mode DRC**, **Skip Silence**, **Side-by-Side Dual Video**, **A-B Loop**, **MKV/MP4 + AI Scene Chapters**, **Scene Bookmarks**, **Frame Stepping & Lossless PNG Capture**, **Rotation/Mirror**, **GPU Color Controls**, **Per-Folder Profiles**, **Sleep Timer**, **Background Audio**, **Quick MP4 Clip Export (`media3-transformer`)**, and **Google Cast (`media3-cast`)**.
 
 ## Module Structure
 
 ```text
 Vidplayer/
-├── app/                     # Application entry, MainActivity, Floating Mini Player, Home Widget
+├── app/                     # Application entry, MainActivity (video/image intents), Mini Player, Home Widget
 ├── build-logic/             # Gradle convention plugins
+├── thirdparty/sherpa-onnx/  # Local AAR wrapper for Sherpa-ONNX 2.0.4 (Moonshine STT, Pocket TTS, Kokoro TTS)
 ├── core/
-│   ├── model/               # Pure Kotlin domain models & preferences
-│   ├── designsystem/        # Material 3 Expressive theme, adaptive/tabletop metrics, shared UI
+│   ├── model/               # Pure Kotlin domain models, preferences, vector & speech models
+│   ├── designsystem/        # Material 3 Expressive Warm Obsidian theme, adaptive metrics, shared components
 │   ├── navigation/          # Navigation 3 Navigator & deep-link matchers
-│   ├── data/                # Room DB, DataStore, SAF/FS/SMB/WebDAV scanners, Wi-Fi server, Backup, WorkManager
-│   └── player/              # ExoPlayer factory, Filmstrip/SeekPreview/AmbientGlow/Chapters/EQ/ClipExport/Cast
+│   ├── data/                # Room DB, ObjectBox HNSW entity, DataStore, SAF/FS/SMB/WebDAV/Vids LAN, Wi-Fi server
+│   ├── player/              # ExoPlayer factory, Filmstrip/SeekPreview/AmbientGlow/Chapters/EQ/ClipExport/Cast
+│   └── search/              # ObjectBox VectorIndexStore, LiteRT-LM EmbeddingGemma 2, Sherpa-ONNX STT/TTS & AI Dubbing
 └── feature/
-    ├── library/{api,impl}   # Adaptive library grid, Continue Watching, Folders, Playlists, Media Info
-    ├── player/{api,impl}    # Player screen, gestures, queue sidebar, Tools/Tracks/Cast sheets
-    └── sources/{api,impl}   # Sources management, SMB/WebDAV/Vids dialogs, Wi-Fi transfer, Storage Analyzer, Settings
+    ├── library/{api,impl}   # Adaptive library, Smart Collections, Recently Watched sidebar, AI Hub sheet
+    ├── player/{api,impl}    # Player screen, gestures, queue sidebar, Tools/Tracks/AI Dub/Cast sheets
+    └── sources/{api,impl}   # Sources management, SMB/WebDAV/Vids LAN sync, Wi-Fi transfer, Perceptual Storage Analyzer
 ```
 
 ## Tech Stack
 - **Language & Build**: Kotlin `2.5.0`, AGP `9.5.3`, Gradle `9.6.0`, `compileSdk 37.2`, `minSdk 26`
 - **UI**: Jetpack Compose + Material 3 Expressive (`compose-bom-alpha`), Adaptive Window Size Classes & Posture
 - **Media**: AndroidX Media3 `1.11.1` (`exoplayer`, `ui-compose`, `session`, `transformer`, `effect`, `cast`, `inspector`)
+- **On-Device AI & Vector Search**: LiteRT-LM `0.20.1` (`EmbeddingGemma 2 440M`), ObjectBox `5.4.2` (`@HnswIndex`), Sherpa-ONNX `2.0.4` (`Moonshine STT`, `Gradium/Kyutai Pocket TTS`, `Kokoro TTS`)
 - **Navigation**: Navigation 3 (`1.3.0-alpha06`) with type-safe `NavKey` deep linking
 - **DI & Persistence**: Koin `4.2.2`, Room `2.8.5`, DataStore `1.3.0`, WorkManager `2.12.0`
 - **Networking & Images**: Ktor `3.6.2`, OkHttp `5.3.0`, SMBJ `0.13.0`, Coil `3.7.0`
 
 ## Building
+
+### Prerequisites
+Download the prebuilt `sherpa-onnx-2.0.4.aar` into `thirdparty/sherpa-onnx/` (gitignored):
+```bash
+mkdir -p thirdparty/sherpa-onnx
+curl -L "https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar" \
+  -o thirdparty/sherpa-onnx/sherpa-onnx-2.0.4.aar
+```
 
 ### Debug APK
 ```bash
