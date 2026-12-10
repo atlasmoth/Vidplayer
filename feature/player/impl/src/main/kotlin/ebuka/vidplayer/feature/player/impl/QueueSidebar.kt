@@ -53,6 +53,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.Job
@@ -78,6 +80,7 @@ import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil3.compose.AsyncImage
 import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyListScrollbar
+import ebuka.vidplayer.core.designsystem.components.ExpressiveScrollToTopFab
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
@@ -491,6 +494,26 @@ private fun QueueSidebarContent(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
                     .padding(vertical = 6.dp, horizontal = 2.dp),
+            )
+
+            val queueScope = rememberCoroutineScope()
+            val showQueueScrollTop by remember(listState) {
+                derivedStateOf { listState.firstVisibleItemIndex >= 6 }
+            }
+            ExpressiveScrollToTopFab(
+                visible = showQueueScrollTop,
+                compact = true,
+                onClick = {
+                    queueScope.launch {
+                        if (listState.firstVisibleItemIndex > 30) {
+                            listState.scrollToItem(12)
+                        }
+                        listState.animateScrollToItem(0)
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 20.dp, bottom = 14.dp),
             )
         }
     }
