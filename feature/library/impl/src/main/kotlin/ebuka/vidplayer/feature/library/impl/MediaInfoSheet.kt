@@ -94,7 +94,7 @@ fun MediaInfoSheet(
         sheetState = sheetState,
         sheetMaxWidth = 560.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
     ) {
         LazyColumn(
             modifier = Modifier
@@ -161,10 +161,14 @@ fun MediaInfoSheet(
                 }
                 if (onFindSimilar != null) {
                     Spacer(Modifier.height(8.dp))
-                    OutlinedButton(
+                    FilledTonalButton(
                         onClick = onFindSimilar,
                         modifier = Modifier.fillMaxWidth(),
                         shape = CircleShape,
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.tertiaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
+                        ),
                     ) {
                         Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
@@ -211,7 +215,6 @@ fun MediaInfoSheet(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     if (isInspecting) {
                         Row(

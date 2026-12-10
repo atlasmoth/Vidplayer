@@ -9,16 +9,16 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
@@ -95,8 +95,8 @@ fun VideoGridCard(
     val posterGradient = remember(hue) {
         Brush.linearGradient(
             colors = listOf(
-                Color.hsl(hue, 0.36f, 0.22f),
-                Color.hsl((hue + 48f) % 360f, 0.42f, 0.09f),
+                Color.hsl(hue, 0.28f, 0.20f),
+                Color.hsl((hue + 42f) % 360f, 0.34f, 0.10f),
             ),
         )
     }
@@ -107,25 +107,33 @@ fun VideoGridCard(
         }
     }
 
-    val borderColor by animateColorAsState(
+    val previewRingColor by animateColorAsState(
         targetValue = if (isPreviewing) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+            Color.Transparent
         },
-        label = "cardBorder",
+        label = "cardPreviewRing",
     )
 
-    val cardShape = MaterialTheme.shapes.large
+    val posterShape = RoundedCornerShape(20.dp)
     val showLiveVideo = isPreviewing && previewPlayer != null && !previewState.hasError
 
-    Surface(
+    Column(
         modifier = modifier
             .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .combinedClickable(
+                onClick = onOpen,
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (isPreviewing) onStopPreview() else onStartPreview()
+                },
+            )
             .pointerInput(video.id) {
                 var hoverJob: Job? = null
                 var hoverActive = false
-                var lastHoverScrubWallMs = 0L
+                var lastScrubMs = 0L
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -133,20 +141,23 @@ fun VideoGridCard(
                             PointerEventType.Enter -> {
                                 hoverJob?.cancel()
                                 hoverJob = scope.launch {
-                                    delay(180L)
+                                    delay(260L)
                                     hoverActive = true
                                     onStartPreview()
                                 }
                             }
                             PointerEventType.Move -> {
-                                if (hoverActive && latestIsPreviewing) {
+                                val change = event.changes.firstOrNull()
+                                if (change != null && latestIsPreviewing && hoverActive) {
                                     val dur = latestPreviewDuration
-                                    val now = System.currentTimeMillis()
-                                    if (dur > 0L && now - lastHoverScrubWallMs >= 95L) {
-                                        val posX = event.changes.firstOrNull()?.position?.x ?: continue
-                                        val ratio = (posX / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                        lastHoverScrubWallMs = now
-                                        onScrubPreview((ratio * dur).toLong())
+                                    val w = size.width.toFloat()
+                                    if (dur > 0L && w > 0f) {
+                                        val ratio = (change.position.x / w).coerceIn(0f, 1f)
+                                        val target = (dur * ratio).toLong()
+                                        if (kotlin.math.abs(target - lastScrubMs) > 450L) {
+                                            lastScrubMs = target
+                                            onScrubPreview(target)
+                                        }
                                     }
                                 }
                             }
@@ -162,65 +173,33 @@ fun VideoGridCard(
                         }
                     }
                 }
-            },
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(if (isPreviewing) 1.5.dp else 1.dp, borderColor),
-        tonalElevation = if (isPreviewing) 4.dp else 1.dp,
+            }
+            .padding(bottom = 4.dp),
     ) {
-        Column(
+        Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(cardShape)
-                .combinedClickable(
-                    onClick = onOpen,
-                    onLongClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (isPreviewing) onStopPreview() else onStartPreview()
-                    },
-                ),
+                .aspectRatio(16f / 9f),
+            shape = posterShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = if (isPreviewing) BorderStroke(2.dp, previewRingColor) else null,
+            tonalElevation = if (isPreviewing) 6.dp else 0.dp,
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
+                    .fillMaxSize()
                     .background(posterGradient),
             ) {
-                Text(
-                    text = video.extension.uppercase().ifBlank { "VID" },
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White.copy(alpha = 0.12f),
-                    modifier = Modifier.align(Alignment.Center),
-                )
-
                 val thumbModel = remember(video.thumbnailPath) {
                     val path = video.thumbnailPath ?: return@remember null
                     if (path.startsWith("http://") || path.startsWith("https://")) path else File(path)
                 }
-
                 if (thumbModel != null) {
                     AsyncImage(
                         model = thumbModel,
                         contentDescription = video.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                if (!showLiveVideo && visualHit != null) {
-                    VisualMatchBadge(
-                        hit = visualHit,
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(4.dp),
-                    )
-                }
-
-                if (!showLiveVideo && visualHit != null) {
-                    VisualMatchBadge(
-                        hit = visualHit,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp),
                     )
                 }
 
@@ -232,39 +211,45 @@ fun VideoGridCard(
                     )
                 }
 
-                if (video.isFavorite && !showLiveVideo) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.55f to Color.Transparent,
+                                1.0f to Color(0xAD09090B),
+                            ),
+                        ),
+                )
+
+                if (!showLiveVideo && video.isFavorite) {
                     Surface(
                         onClick = onToggleFavorite,
                         shape = CircleShape,
-                        color = Color(0xB805080C),
+                        color = Color(0xB80E0E12),
+                        contentColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .align(Alignment.TopStart)
+                            .align(Alignment.TopEnd)
                             .padding(8.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Favorite,
                             contentDescription = "Favorite",
-                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier
-                                .padding(5.dp)
+                                .padding(6.dp)
                                 .size(14.dp),
                         )
                     }
                 }
 
-                Row(
-                    modifier = Modifier
-                        .align(if (showLiveVideo) Alignment.TopEnd else Alignment.BottomEnd)
-                        .padding(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (video.durationMs > 0L) {
-                        OverlayBadge(text = VideoFormats.formatDurationMs(video.durationMs))
-                    }
-                    if (video.sizeBytes > 0L) {
-                        OverlayBadge(text = VideoFormats.formatBytes(video.sizeBytes))
-                    }
+                if (video.durationMs > 0L) {
+                    OverlayBadge(
+                        text = VideoFormats.formatDurationMs(video.durationMs),
+                        modifier = Modifier
+                            .align(if (showLiveVideo) Alignment.TopEnd else Alignment.BottomEnd)
+                            .padding(8.dp),
+                    )
                 }
 
                 if (!showLiveVideo && visualHit != null) {
@@ -308,7 +293,7 @@ fun VideoGridCard(
                         Surface(
                             onClick = onStopPreview,
                             shape = CircleShape,
-                            color = Color(0xB8000000),
+                            color = Color(0xC009090B),
                             contentColor = Color.White,
                         ) {
                             Icon(
@@ -328,87 +313,91 @@ fun VideoGridCard(
                             .fillMaxWidth()
                             .background(
                                 Brush.verticalGradient(
-                                    listOf(Color.Transparent, Color(0xCC000000)),
+                                    colors = listOf(Color.Transparent, Color(0xD009090B)),
                                 ),
                             )
                             .padding(horizontal = 8.dp, vertical = 2.dp),
                     ) {
                         Slider(
-                            value = previewState.positionMs.coerceIn(0L, durationMs).toFloat(),
-                            onValueChange = { target ->
+                            value = (previewState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                            onValueChange = { fraction ->
                                 if (!previewState.isScrubbing) onBeginPreviewScrub()
-                                onScrubPreview(target.toLong())
+                                onScrubPreview((fraction * durationMs).toLong())
                             },
                             onValueChangeFinished = onEndPreviewScrub,
-                            valueRange = 0f..durationMs.toFloat(),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(26.dp),
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
                                 activeTrackColor = MaterialTheme.colorScheme.primary,
                                 inactiveTrackColor = Color.White.copy(alpha = 0.28f),
                             ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(26.dp),
                         )
                     }
-                } else if (progressFraction > 0f) {
+                } else if (progressFraction > 0.01f) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
                             .height(3.5.dp)
-                            .background(Color(0x88000000)),
+                            .background(Color.Black.copy(alpha = 0.45f)),
                     ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth(progressFraction)
+                                .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
                                 .height(3.5.dp)
                                 .background(MaterialTheme.colorScheme.primary),
                         )
                     }
                 }
             }
+        }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.Top,
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 0.dp, top = 9.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
+                Text(
+                    text = video.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val metaLine = remember(video.createdAtMs, video.sizeBytes, video.extension) {
+                    listOfNotNull(
+                        VideoFormats.formatDate(video.createdAtMs).takeIf { it.isNotEmpty() },
+                        video.sizeBytes.takeIf { it > 0L }?.let(VideoFormats::formatBytes),
+                        video.extension.takeIf { it.isNotBlank() }?.uppercase(),
+                    ).joinToString(" · ")
+                }
+                if (metaLine.isNotEmpty()) {
                     Text(
-                        text = video.title,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        minLines = 2,
-                        maxLines = 2,
+                        text = metaLine,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val dateText = remember(video.createdAtMs) { VideoFormats.formatDate(video.createdAtMs) }
-                    if (dateText.isNotEmpty()) {
-                        Text(
-                            text = dateText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 }
-                IconButton(
-                    onClick = onInspect,
-                    modifier = Modifier.size(34.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Video options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
+            }
+            IconButton(
+                onClick = onInspect,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Video options",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
@@ -428,39 +417,42 @@ private fun VisualMatchBadge(
     Surface(
         modifier = modifier,
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
-        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.96f),
+        contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.AutoAwesome,
                 contentDescription = null,
-                modifier = Modifier.size(11.dp),
+                modifier = Modifier.size(12.dp),
             )
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
             )
         }
     }
 }
 
 @Composable
-private fun OverlayBadge(text: String) {
+private fun OverlayBadge(
+    text: String,
+    modifier: Modifier = Modifier,
+) {
     Surface(
-        shape = RoundedCornerShape(7.dp),
-        color = Color(0xB805080C),
-        contentColor = Color(0xFFE8EEF4),
+        modifier = modifier,
+        shape = RoundedCornerShape(8.dp),
+        color = Color(0xC809090B),
+        contentColor = Color(0xFFF5F4F8),
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
         )
     }
 }
@@ -495,33 +487,35 @@ fun VideoListRow(
     val posterGradient = remember(hue) {
         Brush.linearGradient(
             colors = listOf(
-                Color.hsl(hue, 0.36f, 0.22f),
-                Color.hsl((hue + 48f) % 360f, 0.42f, 0.09f),
+                Color.hsl(hue, 0.28f, 0.20f),
+                Color.hsl((hue + 42f) % 360f, 0.34f, 0.10f),
             ),
         )
     }
 
     LaunchedEffect(video.id, video.thumbnailPath) {
-        if (video.thumbnailPath == null) onRequestThumbnail()
+        if (video.thumbnailPath == null) {
+            onRequestThumbnail()
+        }
     }
 
-    val borderColor by animateColorAsState(
+    val previewRingColor by animateColorAsState(
         targetValue = if (isPreviewing) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+            MaterialTheme.colorScheme.primary
         } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+            Color.Transparent
         },
         label = "listRowBorder",
     )
 
-    val thumbWidth = when {
-        detailed && !isCompactScreen -> 200.dp
-        detailed -> 144.dp
-        !isCompactScreen -> 132.dp
-        else -> 112.dp
-    }
-    val rowShape = if (detailed) MaterialTheme.shapes.large else MaterialTheme.shapes.medium
+    val rowShape = RoundedCornerShape(if (detailed) 22.dp else 18.dp)
     val showLiveVideo = isPreviewing && previewPlayer != null && !previewState.hasError
+    val thumbWidth = when {
+        detailed && isCompactScreen -> 148.dp
+        detailed -> 208.dp
+        isCompactScreen -> 108.dp
+        else -> 136.dp
+    }
 
     Surface(
         modifier = modifier
@@ -529,7 +523,7 @@ fun VideoListRow(
             .pointerInput(video.id) {
                 var hoverJob: Job? = null
                 var hoverActive = false
-                var lastHoverScrubWallMs = 0L
+                var lastScrubMs = 0L
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
@@ -537,20 +531,23 @@ fun VideoListRow(
                             PointerEventType.Enter -> {
                                 hoverJob?.cancel()
                                 hoverJob = scope.launch {
-                                    delay(180L)
+                                    delay(260L)
                                     hoverActive = true
                                     onStartPreview()
                                 }
                             }
                             PointerEventType.Move -> {
-                                if (hoverActive && latestIsPreviewing) {
+                                val change = event.changes.firstOrNull()
+                                if (change != null && latestIsPreviewing && hoverActive) {
                                     val dur = latestPreviewDuration
-                                    val now = System.currentTimeMillis()
-                                    if (dur > 0L && now - lastHoverScrubWallMs >= 95L) {
-                                        val posX = event.changes.firstOrNull()?.position?.x ?: continue
-                                        val ratio = (posX / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
-                                        lastHoverScrubWallMs = now
-                                        onScrubPreview((ratio * dur).toLong())
+                                    val w = size.width.toFloat()
+                                    if (dur > 0L && w > 0f) {
+                                        val ratio = (change.position.x / w).coerceIn(0f, 1f)
+                                        val target = (dur * ratio).toLong()
+                                        if (kotlin.math.abs(target - lastScrubMs) > 450L) {
+                                            lastScrubMs = target
+                                            onScrubPreview(target)
+                                        }
                                     }
                                 }
                             }
@@ -568,9 +565,12 @@ fun VideoListRow(
                 }
             },
         shape = rowShape,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(if (isPreviewing) 1.5.dp else 1.dp, borderColor),
-        tonalElevation = if (isPreviewing) 4.dp else 1.dp,
+        color = if (isPreviewing) {
+            MaterialTheme.colorScheme.surfaceContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerLow
+        },
+        border = if (isPreviewing) BorderStroke(1.5.dp, previewRingColor) else null,
     ) {
         Row(
             modifier = Modifier
@@ -583,15 +583,15 @@ fun VideoListRow(
                         if (isPreviewing) onStopPreview() else onStartPreview()
                     },
                 )
-                .padding(if (detailed) 12.dp else 8.dp),
+                .padding(if (detailed) 12.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Box(
                 modifier = Modifier
                     .width(thumbWidth)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(if (detailed) 12.dp else 9.dp))
+                    .clip(RoundedCornerShape(if (detailed) 14.dp else 12.dp))
                     .background(posterGradient),
             ) {
                 val thumbModel = remember(video.thumbnailPath) {
@@ -611,18 +611,9 @@ fun VideoListRow(
                         hit = visualHit,
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(4.dp),
+                            .padding(5.dp),
                     )
                 }
-                if (!showLiveVideo && visualHit != null) {
-                    VisualMatchBadge(
-                        hit = visualHit,
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(8.dp),
-                    )
-                }
-
                 if (showLiveVideo) {
                     PlayerSurface(
                         player = previewPlayer,
@@ -637,51 +628,66 @@ fun VideoListRow(
                                 .fillMaxWidth()
                                 .background(
                                     Brush.verticalGradient(
-                                        listOf(Color.Transparent, Color(0xCC000000)),
+                                        listOf(Color.Transparent, Color(0xCC09090B)),
                                     ),
                                 )
                                 .padding(horizontal = 4.dp),
                         ) {
                             Slider(
-                                value = previewState.positionMs.coerceIn(0L, durationMs).toFloat(),
-                                onValueChange = { target ->
+                                value = (previewState.positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f),
+                                onValueChange = { fraction ->
                                     if (!previewState.isScrubbing) onBeginPreviewScrub()
-                                    onScrubPreview(target.toLong())
+                                    onScrubPreview((fraction * durationMs).toLong())
                                 },
                                 onValueChangeFinished = onEndPreviewScrub,
-                                valueRange = 0f..durationMs.toFloat(),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(22.dp),
                                 colors = SliderDefaults.colors(
                                     thumbColor = MaterialTheme.colorScheme.primary,
                                     activeTrackColor = MaterialTheme.colorScheme.primary,
-                                    inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.25f),
                                 ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(22.dp),
                             )
                         }
                     }
+                    Surface(
+                        onClick = onStopPreview,
+                        shape = CircleShape,
+                        color = Color(0xC009090B),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(5.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "Stop preview",
+                            modifier = Modifier
+                                .padding(3.dp)
+                                .size(12.dp),
+                        )
+                    }
                 } else {
                     if (video.durationMs > 0L) {
-                        Box(
+                        OverlayBadge(
+                            text = VideoFormats.formatDurationMs(video.durationMs),
                             modifier = Modifier
                                 .align(Alignment.BottomEnd)
                                 .padding(5.dp),
-                        ) {
-                            OverlayBadge(text = VideoFormats.formatDurationMs(video.durationMs))
-                        }
+                        )
                     }
-                    if (progressFraction > 0f) {
+                    if (progressFraction > 0.01f) {
                         Box(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .fillMaxWidth()
                                 .height(3.dp)
-                                .background(Color(0x88000000)),
+                                .background(Color.Black.copy(alpha = 0.45f)),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .fillMaxWidth(progressFraction)
+                                    .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
                                     .height(3.dp)
                                     .background(MaterialTheme.colorScheme.primary),
                             )
@@ -692,7 +698,7 @@ fun VideoListRow(
 
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(if (detailed) 5.dp else 3.dp),
+                verticalArrangement = Arrangement.spacedBy(if (detailed) 6.dp else 4.dp),
             ) {
                 Text(
                     text = video.title,
@@ -709,21 +715,20 @@ fun VideoListRow(
                 val extText = remember(video.extension) { video.extension.uppercase() }
 
                 if (detailed) {
-                    val folderLabel = video.folderPath
-                    if (folderLabel.isNotBlank()) {
+                    if (video.folderPath.isNotBlank()) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                Icons.Rounded.Folder,
+                                imageVector = Icons.Rounded.Folder,
                                 contentDescription = null,
-                                modifier = Modifier.size(13.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                                modifier = Modifier.size(14.dp),
                             )
                             Text(
-                                text = folderLabel,
-                                style = MaterialTheme.typography.labelSmall,
+                                text = video.folderPath,
+                                style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -736,46 +741,33 @@ fun VideoListRow(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (extText.isNotBlank()) {
-                            DetailMetaPill(text = extText, highlighted = true)
+                            DetailMetaChip(text = extText)
                         }
                         if (sizeText.isNotBlank()) {
-                            DetailMetaPill(text = sizeText)
+                            DetailMetaChip(text = sizeText)
                         }
                         if (dateText.isNotBlank()) {
-                            Text(
-                                text = dateText,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                            DetailMetaChip(text = dateText)
+                        }
+                        if (progressFraction > 0.01f) {
+                            DetailMetaChip(
+                                text = "${(progressFraction * 100).toInt()}% watched",
+                                highlight = true,
                             )
                         }
                     }
-
-                    val viewedText = remember(video.lastViewedAtMs) {
-                        if (video.lastViewedAtMs > 0L) "Watched ${VideoFormats.formatDate(video.lastViewedAtMs)}" else ""
-                    }
-                    if (viewedText.isNotBlank() || progressFraction > 0f) {
-                        val status = buildString {
-                            if (progressFraction > 0f) append("${(progressFraction * 100).toInt()}% watched")
-                            if (progressFraction > 0f && viewedText.isNotBlank()) append(" · ")
-                            if (viewedText.isNotBlank()) append(viewedText)
-                        }
-                        Text(
-                            text = status,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
                 } else {
-                    val compactMeta = remember(sizeText, extText, dateText) {
-                        listOf(extText, sizeText, dateText).filter { it.isNotBlank() }.joinToString(" · ")
+                    val subtitle = remember(dateText, sizeText, extText, progressFraction) {
+                        listOfNotNull(
+                            dateText.takeIf { it.isNotBlank() },
+                            sizeText.takeIf { it.isNotBlank() },
+                            extText.takeIf { it.isNotBlank() },
+                            if (progressFraction > 0.01f) "${(progressFraction * 100).toInt()}%" else null,
+                        ).joinToString(" · ")
                     }
-                    if (compactMeta.isNotBlank()) {
+                    if (subtitle.isNotBlank()) {
                         Text(
-                            text = compactMeta,
+                            text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -785,30 +777,32 @@ fun VideoListRow(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 if (detailed || video.isFavorite) {
                     IconButton(
                         onClick = onToggleFavorite,
-                        modifier = Modifier.size(34.dp),
+                        modifier = Modifier.size(36.dp),
                     ) {
                         Icon(
                             imageVector = if (video.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                            contentDescription = "Favorite",
-                            tint = if (video.isFavorite) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                            contentDescription = if (video.isFavorite) "Remove favorite" else "Favorite",
+                            tint = if (video.isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp),
                         )
                     }
                 }
                 IconButton(
                     onClick = onInspect,
-                    modifier = Modifier.size(34.dp),
+                    modifier = Modifier.size(36.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "Video options",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
@@ -817,24 +811,28 @@ fun VideoListRow(
 }
 
 @Composable
-private fun DetailMetaPill(
+private fun DetailMetaChip(
     text: String,
-    highlighted: Boolean = false,
+    highlight: Boolean = false,
 ) {
     Surface(
-        shape = RoundedCornerShape(6.dp),
-        color = if (highlighted) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        shape = CircleShape,
+        color = if (highlight) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        contentColor = if (highlight) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
         },
     ) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
-            color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
         )
     }
 }

@@ -10,7 +10,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -22,6 +21,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -45,6 +45,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.ViewList
@@ -70,6 +71,7 @@ import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdStorage
@@ -81,20 +83,27 @@ import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonGroupDefaults
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ShortNavigationBar
+import androidx.compose.material3.ShortNavigationBarItem
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SplitButtonDefaults
@@ -102,12 +111,20 @@ import androidx.compose.material3.SplitButtonLayout
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.WideNavigationRail
+import androidx.compose.material3.WideNavigationRailDefaults
+import androidx.compose.material3.WideNavigationRailItem
+import androidx.compose.material3.WideNavigationRailValue
+import androidx.compose.material3.rememberWideNavigationRailState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -117,10 +134,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -141,6 +161,7 @@ import ebuka.vidplayer.core.model.SortField
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VisualModelStatus
+import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import java.io.File
 
@@ -157,10 +178,14 @@ fun LibraryScreen(
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var showSmartSearchSheet by remember { mutableStateOf(false) }
+
+    val useNavigationRail = metrics.formFactor != FormFactor.COMPACT
+    val railState = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Collapsed)
 
     val imageSearchPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
@@ -245,464 +270,654 @@ fun LibraryScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            LibraryTopHeader(
-                state = state,
-                formFactor = metrics.formFactor,
-                horizontalPadding = metrics.horizontalPadding,
-                onQueryChange = viewModel::onQueryChange,
-                onPickImageSearch = launchImageSearch,
-                onOpenSmartSearch = { showSmartSearchSheet = true },
-                onSelectSource = viewModel::onSelectSource,
-                onSetViewMode = viewModel::onSetViewMode,
-                onSetLayoutMode = viewModel::onSetLayoutMode,
-                onPickFolder = { folderPicker.launch(null) },
-                onAddDownloads = addDownloads,
-                onSortFieldChange = viewModel::onSortFieldChange,
-                onToggleSortDirection = viewModel::onToggleSortDirection,
-                onRefresh = viewModel::refresh,
-                onOpenSources = onOpenSources,
-            )
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter,
-        ) {
-            val activeSourceUnavailable = state.activeSource?.isAvailable == false
+    val visualSearchReady = state.visualModelState.status == VisualModelStatus.READY
+    val visualBusy = state.visualModelState.status == VisualModelStatus.DOWNLOADING || state.visualIndexProgress.isRunning
 
-            when {
-                state.isActiveSourceLocked && state.activeSource != null -> {
-                    val lockedSource = state.activeSource!!
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(metrics.horizontalPadding),
-                        contentAlignment = Alignment.Center,
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        if (useNavigationRail) {
+            WideNavigationRail(
+                state = railState,
+                colors = WideNavigationRailDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                ),
+                header = {
+                    val isExpanded = railState.targetValue == WideNavigationRailValue.Expanded
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalAlignment = if (isExpanded) Alignment.Start else Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        ExpressiveStatusCard(
-                            icon = Icons.Rounded.Fingerprint,
-                            title = "${lockedSource.name} is locked",
-                            message = "Authenticate with fingerprint, face, or device PIN to view this folder. Privacy shield is active.",
-                            primaryActionLabel = "Unlock folder",
-                            onPrimaryAction = {
-                                if (fragmentActivity != null) {
-                                    viewModel.vaultManager.authenticate(
-                                        activity = fragmentActivity,
-                                        title = "Unlock ${lockedSource.name}",
-                                        subtitle = "Verify your identity to access locked videos",
-                                        onSuccess = { viewModel.onUnlockSource(lockedSource.id) },
-                                    )
-                                } else {
-                                    viewModel.onUnlockSource(lockedSource.id)
-                                }
-                            },
-                            secondaryActionLabel = "Switch library",
-                            onSecondaryAction = { viewModel.onSelectSource(null) },
-                        )
-                    }
-                }
-
-                state.sources.isEmpty() && !state.isSyncing -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(metrics.horizontalPadding),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ExpressiveStatusCard(
-                            icon = Icons.Rounded.CreateNewFolder,
-                            title = "Choose a video folder",
-                            message = "Pick any directory on your phone, SD card, USB drive, SMB share, WebDAV, or desktop Vids server.",
-                            primaryActionLabel = "Pick folder",
-                            onPrimaryAction = { folderPicker.launch(null) },
-                            secondaryActionLabel = "Sources & Server",
-                            onSecondaryAction = onOpenSources,
-                        )
-                    }
-                }
-
-                activeSourceUnavailable && state.videos.isEmpty() && state.viewMode == LibraryViewMode.ALL -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(metrics.horizontalPadding),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        ExpressiveStatusCard(
-                            icon = Icons.Rounded.FolderOff,
-                            title = "Media source unavailable",
-                            message = state.errorMessage
-                                ?: "\"${state.activeSource?.name}\" is unmounted or unreachable. Reconnect and retry.",
-                            primaryActionLabel = "Retry",
-                            onPrimaryAction = viewModel::refresh,
-                            secondaryActionLabel = "Manage sources",
-                            onSecondaryAction = onOpenSources,
-                            isError = true,
-                        )
-                    }
-                }
-
-                state.isSyncing && state.videos.isEmpty() && state.subfolders.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            LoadingIndicator(modifier = Modifier.size(56.dp))
-                            Text(
-                                text = "Scanning library…",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            IconButton(
+                                onClick = {
+                                    scope.launch {
+                                        if (isExpanded) railState.collapse() else railState.expand()
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.AutoMirrored.Rounded.MenuOpen else Icons.Rounded.Menu,
+                                    contentDescription = if (isExpanded) "Collapse rail" else "Expand rail",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            if (isExpanded) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                                            .background(MaterialTheme.colorScheme.primaryContainer),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
+                                    Text(
+                                        text = "Vidplayer",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                }
+                            }
+                        }
+
+                        FloatingActionButton(
+                            onClick = { folderPicker.launch(null) },
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = if (isExpanded) Modifier.fillMaxWidth().height(52.dp) else Modifier.size(52.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.padding(horizontal = if (isExpanded) 16.dp else 0.dp),
+                            ) {
+                                Icon(Icons.Rounded.CreateNewFolder, contentDescription = "Add folder")
+                                if (isExpanded) {
+                                    Text(
+                                        text = "Add folder",
+                                        style = MaterialTheme.typography.labelLarge,
+                                    )
+                                }
+                            }
                         }
                     }
-                }
-
-                state.viewMode == LibraryViewMode.PLAYLISTS && state.selectedPlaylist == null -> {
-                    PlaylistsOverviewGrid(
-                        playlists = state.playlists,
-                        horizontalPadding = metrics.horizontalPadding,
-                        gridSpacing = metrics.gridSpacing,
-                        onCreatePlaylist = { showNewPlaylistDialog = true },
-                        onOpenPlaylist = viewModel::onOpenPlaylist,
-                        onDeletePlaylist = viewModel::onDeletePlaylist,
+                },
+            ) {
+                val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
+                LibraryViewMode.entries.forEach { mode ->
+                    WideNavigationRailItem(
+                        railExpanded = railExpanded,
+                        selected = state.viewMode == mode,
+                        onClick = { viewModel.onSetViewMode(mode) },
+                        icon = {
+                            Icon(
+                                imageVector = mode.navIcon(),
+                                contentDescription = mode.label,
+                            )
+                        },
+                        label = { Text(mode.label) },
                     )
                 }
 
-                state.videos.isEmpty() && state.subfolders.isEmpty() -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(metrics.horizontalPadding),
-                        contentAlignment = Alignment.Center,
+                Spacer(Modifier.height(12.dp))
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 18.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                )
+                Spacer(Modifier.height(12.dp))
+
+                WideNavigationRailItem(
+                    railExpanded = railExpanded,
+                    selected = showSmartSearchSheet || state.visualQueryLabel != null,
+                    onClick = { showSmartSearchSheet = true },
+                    icon = {
+                        if (visualBusy) {
+                            CircularWavyProgressIndicator(
+                                modifier = Modifier.size(22.dp),
+                                color = MaterialTheme.colorScheme.tertiary,
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = "Smart Search",
+                                tint = if (visualSearchReady) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    },
+                    label = { Text("Smart AI") },
+                )
+
+                WideNavigationRailItem(
+                    railExpanded = railExpanded,
+                    selected = false,
+                    onClick = onOpenSources,
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Sources & Settings",
+                        )
+                    },
+                    label = { Text("Sources") },
+                )
+            }
+        }
+
+        Scaffold(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                LibraryTopHeader(
+                    state = state,
+                    formFactor = metrics.formFactor,
+                    horizontalPadding = metrics.horizontalPadding,
+                    useNavigationRail = useNavigationRail,
+                    onQueryChange = viewModel::onQueryChange,
+                    onPickImageSearch = launchImageSearch,
+                    onOpenSmartSearch = { showSmartSearchSheet = true },
+                    onSelectSource = viewModel::onSelectSource,
+                    onSetLayoutMode = viewModel::onSetLayoutMode,
+                    onPickFolder = { folderPicker.launch(null) },
+                    onAddDownloads = addDownloads,
+                    onSortFieldChange = viewModel::onSortFieldChange,
+                    onToggleSortDirection = viewModel::onToggleSortDirection,
+                    onRefresh = viewModel::refresh,
+                    onOpenSources = onOpenSources,
+                )
+            },
+            bottomBar = {
+                if (!useNavigationRail && state.sources.isNotEmpty()) {
+                    ShortNavigationBar(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        when {
-                            state.visualQueryLabel != null -> ExpressiveStatusCard(
-                                icon = Icons.Rounded.ImageSearch,
-                                title = if (state.isVectorSearching) "Searching scenes…" else "No matching scenes",
-                                message = if (state.isVectorSearching) {
-                                    "Comparing embeddings across ${state.visualIndexProgress.totalEmbeddings} indexed keyframes…"
-                                } else {
-                                    "No indexed videos closely matched \"${state.visualQueryLabel}\"."
-                                },
-                                primaryActionLabel = "Clear visual search",
-                                onPrimaryAction = viewModel::onClearVisualQuery,
-                            )
-                            state.query.isNotBlank() -> ExpressiveStatusCard(
-                                icon = Icons.Rounded.SearchOff,
-                                title = "No matches",
-                                message = "Nothing in this library matches \"${state.query.trim()}\".",
-                                primaryActionLabel = "Clear search",
-                                onPrimaryAction = { viewModel.onQueryChange("") },
-                            )
-                            state.viewMode == LibraryViewMode.FAVORITES -> ExpressiveStatusCard(
-                                icon = Icons.Rounded.Favorite,
-                                title = "No favorites yet",
-                                message = "Tap the menu on any video card to star your favorites for quick access.",
-                                primaryActionLabel = "Browse all videos",
-                                onPrimaryAction = { viewModel.onSetViewMode(LibraryViewMode.ALL) },
-                            )
-                            state.selectedPlaylist != null -> ExpressiveStatusCard(
-                                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                                title = "\"${state.selectedPlaylist!!.name}\" is empty",
-                                message = "Tap the ⋮ button on any video card to add it to this playlist.",
-                                primaryActionLabel = "Back to playlists",
-                                onPrimaryAction = { viewModel.onClosePlaylist() },
-                            )
-                            else -> ExpressiveStatusCard(
-                                icon = Icons.Rounded.VideoLibrary,
-                                title = "No videos found",
-                                message = "No playable video files were found in this folder.",
-                                primaryActionLabel = "Pick another folder",
-                                onPrimaryAction = { folderPicker.launch(null) },
-                                secondaryActionLabel = "Rescan",
-                                onSecondaryAction = viewModel::refresh,
+                        LibraryViewMode.entries.forEach { mode ->
+                            ShortNavigationBarItem(
+                                selected = state.viewMode == mode,
+                                onClick = { viewModel.onSetViewMode(mode) },
+                                icon = { Icon(mode.navIcon(), contentDescription = mode.label) },
+                                label = { Text(mode.label) },
                             )
                         }
                     }
                 }
+            },
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                val activeSourceUnavailable = state.activeSource?.isAvailable == false
 
-                else -> {
-                    if (state.layoutMode == LibraryLayoutMode.GRID) {
+                when {
+                    state.isActiveSourceLocked && state.activeSource != null -> {
+                        val lockedSource = state.activeSource!!
                         Box(
                             modifier = Modifier
-                                .widthIn(max = 1600.dp)
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .padding(metrics.horizontalPadding),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            LazyVerticalGrid(
-                                state = gridState,
-                                columns = GridCells.Adaptive(minSize = metrics.gridMinCardWidth),
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = metrics.horizontalPadding,
-                                    end = metrics.horizontalPadding + 10.dp,
-                                    top = 12.dp,
-                                    bottom = 48.dp,
-                                ),
-                                horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
-                                verticalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
-                            ) {
-                                if (activeSourceUnavailable) {
-                                    item(span = { GridItemSpan(maxLineSpan) }) {
-                                        OfflineSourceBanner(onRefresh = viewModel::refresh)
-                                    }
-                                }
-
-                                if (state.visualQueryLabel != null) {
-                                    item(span = { GridItemSpan(maxLineSpan) }) {
-                                        VisualQueryBanner(
-                                            label = state.visualQueryLabel!!,
-                                            imageUri = state.visualQueryImageUri,
-                                            bitmap = state.visualQueryBitmap,
-                                            resultCount = state.videos.size,
-                                            isSearching = state.isVectorSearching,
-                                            onClear = viewModel::onClearVisualQuery,
+                            ExpressiveStatusCard(
+                                icon = Icons.Rounded.Fingerprint,
+                                title = "${lockedSource.name} is locked",
+                                message = "Authenticate with fingerprint, face, or device PIN to view this folder. Privacy shield is active.",
+                                primaryActionLabel = "Unlock folder",
+                                onPrimaryAction = {
+                                    if (fragmentActivity != null) {
+                                        viewModel.vaultManager.authenticate(
+                                            activity = fragmentActivity,
+                                            title = "Unlock ${lockedSource.name}",
+                                            subtitle = "Verify your identity to access locked videos",
+                                            onSuccess = { viewModel.onUnlockSource(lockedSource.id) },
                                         )
+                                    } else {
+                                        viewModel.onUnlockSource(lockedSource.id)
                                     }
-                                }
-
-                                if (state.selectedPlaylist != null) {
-                                    item(span = { GridItemSpan(maxLineSpan) }) {
-                                        PlaylistHeaderRow(
-                                            name = state.selectedPlaylist!!.name,
-                                            count = state.videos.size,
-                                            onBack = { viewModel.onClosePlaylist() },
-                                        )
-                                    }
-                                }
-
-                                if (state.viewMode == LibraryViewMode.FOLDERS && state.currentFolderPath.isNotEmpty() && state.query.isBlank()) {
-                                    item(span = { GridItemSpan(maxLineSpan) }) {
-                                        FolderBreadcrumbBar(
-                                            currentPath = state.currentFolderPath,
-                                            onNavigateRoot = { viewModel.onEnterFolder("") },
-                                            onNavigateTo = viewModel::onEnterFolder,
-                                        )
-                                    }
-                                }
-
-                                if (
-                                    state.viewMode == LibraryViewMode.ALL &&
-                                    state.query.isBlank() &&
-                                    state.visualQueryLabel == null &&
-                                    state.continueWatching.isNotEmpty()
-                                ) {
-                                    item(span = { GridItemSpan(maxLineSpan) }) {
-                                        ContinueWatchingShelf(
-                                            videos = state.continueWatching,
-                                            progressMap = state.progressMap,
-                                            onOpenVideo = { video ->
-                                                viewModel.stopPreview()
-                                                onOpenVideo(video, null)
-                                            },
-                                            onEnsureThumbnail = viewModel::ensureThumbnail,
-                                        )
-                                    }
-                                }
-
-                                if (state.subfolders.isNotEmpty()) {
-                                    items(
-                                        items = state.subfolders,
-                                        key = { "folder_${it.path}" },
-                                    ) { folder ->
-                                        FolderGridCard(
-                                            folder = folder,
-                                            onClick = { viewModel.onEnterFolder(folder.path) },
-                                        )
-                                    }
-                                }
-
-                                items(
-                                    items = state.videos,
-                                    key = { it.id },
-                                ) { video ->
-                                    val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
-                                    val isPreviewing = state.previewState.activeVideoId == video.id
-                                    val visualHit = state.visualSearchHits[video.id]
-                                    VideoGridCard(
-                                        video = video,
-                                        progressFraction = progress,
-                                        isPreviewing = isPreviewing,
-                                        previewPlayer = if (isPreviewing) viewModel.previewPlayer else null,
-                                        previewState = state.previewState,
-                                        visualHit = visualHit,
-                                        onOpen = {
-                                            viewModel.stopPreview()
-                                            val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
-                                            onOpenVideo(video, jumpMs)
-                                        },
-                                        onInspect = { viewModel.onInspectVideo(video) },
-                                        onToggleFavorite = { viewModel.onToggleFavorite(video) },
-                                        onRequestThumbnail = { viewModel.ensureThumbnail(video) },
-                                        onStartPreview = { viewModel.startPreview(video) },
-                                        onStopPreview = viewModel::stopPreview,
-                                        onBeginPreviewScrub = viewModel::beginPreviewScrub,
-                                        onScrubPreview = viewModel::scrubPreview,
-                                        onEndPreviewScrub = viewModel::endPreviewScrub,
-                                    )
-                                }
-
-                                item(span = { GridItemSpan(maxLineSpan) }) {
-                                    Text(
-                                        text = "HOVER WITH S PEN OR LONG-PRESS TO PREVIEW · ${state.videos.size} VIDEOS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 18.dp, bottom = 8.dp),
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
-
-                            ExpressiveLazyGridScrollbar(
-                                gridState = gridState,
-                                modifier = Modifier.align(Alignment.CenterEnd),
+                                },
+                                secondaryActionLabel = "Switch library",
+                                onSecondaryAction = { viewModel.onSelectSource(null) },
                             )
                         }
-                    } else {
-                        val detailed = state.layoutMode == LibraryLayoutMode.DETAILED_LIST
+                    }
+
+                    state.sources.isEmpty() && !state.isSyncing -> {
                         Box(
                             modifier = Modifier
-                                .widthIn(max = 1280.dp)
-                                .fillMaxSize(),
+                                .fillMaxSize()
+                                .padding(metrics.horizontalPadding),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(
-                                    start = metrics.horizontalPadding,
-                                    end = metrics.horizontalPadding + 12.dp,
-                                    top = 12.dp,
-                                    bottom = 48.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(if (detailed) 12.dp else 8.dp),
-                            ) {
-                                if (activeSourceUnavailable) {
-                                    item(key = "offline_banner") {
-                                        OfflineSourceBanner(onRefresh = viewModel::refresh)
-                                    }
-                                }
-
-                                if (state.visualQueryLabel != null) {
-                                    item(key = "visual_query_banner") {
-                                        VisualQueryBanner(
-                                            label = state.visualQueryLabel!!,
-                                            imageUri = state.visualQueryImageUri,
-                                            bitmap = state.visualQueryBitmap,
-                                            resultCount = state.videos.size,
-                                            isSearching = state.isVectorSearching,
-                                            onClear = viewModel::onClearVisualQuery,
-                                        )
-                                    }
-                                }
-
-                                if (state.selectedPlaylist != null) {
-                                    item(key = "playlist_header") {
-                                        PlaylistHeaderRow(
-                                            name = state.selectedPlaylist!!.name,
-                                            count = state.videos.size,
-                                            onBack = { viewModel.onClosePlaylist() },
-                                        )
-                                    }
-                                }
-
-                                if (state.viewMode == LibraryViewMode.FOLDERS && state.currentFolderPath.isNotEmpty() && state.query.isBlank()) {
-                                    item(key = "folder_crumbs") {
-                                        FolderBreadcrumbBar(
-                                            currentPath = state.currentFolderPath,
-                                            onNavigateRoot = { viewModel.onEnterFolder("") },
-                                            onNavigateTo = viewModel::onEnterFolder,
-                                        )
-                                    }
-                                }
-
-                                if (
-                                    state.viewMode == LibraryViewMode.ALL &&
-                                    state.query.isBlank() &&
-                                    state.visualQueryLabel == null &&
-                                    state.continueWatching.isNotEmpty()
-                                ) {
-                                    item(key = "continue_watching") {
-                                        ContinueWatchingShelf(
-                                            videos = state.continueWatching,
-                                            progressMap = state.progressMap,
-                                            onOpenVideo = { video ->
-                                                viewModel.stopPreview()
-                                                onOpenVideo(video, null)
-                                            },
-                                            onEnsureThumbnail = viewModel::ensureThumbnail,
-                                        )
-                                    }
-                                }
-
-                                if (state.subfolders.isNotEmpty()) {
-                                    items(
-                                        items = state.subfolders,
-                                        key = { "folder_row_${it.path}" },
-                                    ) { folder ->
-                                        FolderListRow(
-                                            folder = folder,
-                                            onClick = { viewModel.onEnterFolder(folder.path) },
-                                        )
-                                    }
-                                }
-
-                                items(
-                                    items = state.videos,
-                                    key = { it.id },
-                                ) { video ->
-                                    val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
-                                    val isPreviewing = state.previewState.activeVideoId == video.id
-                                    val visualHit = state.visualSearchHits[video.id]
-                                    VideoListRow(
-                                        video = video,
-                                        progressFraction = progress,
-                                        detailed = detailed,
-                                        isCompactScreen = metrics.formFactor == FormFactor.COMPACT,
-                                        isPreviewing = isPreviewing,
-                                        previewPlayer = if (isPreviewing) viewModel.previewPlayer else null,
-                                        previewState = state.previewState,
-                                        visualHit = visualHit,
-                                        onOpen = {
-                                            viewModel.stopPreview()
-                                            val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
-                                            onOpenVideo(video, jumpMs)
-                                        },
-                                        onInspect = { viewModel.onInspectVideo(video) },
-                                        onToggleFavorite = { viewModel.onToggleFavorite(video) },
-                                        onRequestThumbnail = { viewModel.ensureThumbnail(video) },
-                                        onStartPreview = { viewModel.startPreview(video) },
-                                        onStopPreview = viewModel::stopPreview,
-                                        onBeginPreviewScrub = viewModel::beginPreviewScrub,
-                                        onScrubPreview = viewModel::scrubPreview,
-                                        onEndPreviewScrub = viewModel::endPreviewScrub,
-                                    )
-                                }
-
-                                item(key = "list_footer") {
-                                    Text(
-                                        text = "HOVER WITH S PEN OR LONG-PRESS TO PREVIEW · ${state.videos.size} VIDEOS",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(top = 18.dp, bottom = 8.dp),
-                                        textAlign = TextAlign.Center,
-                                    )
-                                }
-                            }
-
-                            ExpressiveLazyListScrollbar(
-                                listState = listState,
-                                modifier = Modifier.align(Alignment.CenterEnd),
+                            ExpressiveStatusCard(
+                                icon = Icons.Rounded.CreateNewFolder,
+                                title = "Choose a video folder",
+                                message = "Pick any folder on internal storage, Downloads, USB OTG, SD card, SMB/WebDAV, or a Vids server.",
+                                primaryActionLabel = "Add folder",
+                                onPrimaryAction = { folderPicker.launch(null) },
+                                secondaryActionLabel = "Add Downloads",
+                                onSecondaryAction = addDownloads,
                             )
+                        }
+                    }
+
+                    activeSourceUnavailable && state.videos.isEmpty() && state.subfolders.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(metrics.horizontalPadding),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            ExpressiveStatusCard(
+                                icon = Icons.Rounded.FolderOff,
+                                title = "Media source unavailable",
+                                message = state.errorMessage
+                                    ?: "\"${state.activeSource?.name}\" is unmounted or unreachable. Reconnect and retry.",
+                                primaryActionLabel = "Retry",
+                                onPrimaryAction = viewModel::refresh,
+                                secondaryActionLabel = "Manage sources",
+                                onSecondaryAction = onOpenSources,
+                                isError = true,
+                            )
+                        }
+                    }
+
+                    state.isSyncing && state.videos.isEmpty() && state.subfolders.isEmpty() -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                LoadingIndicator(modifier = Modifier.size(64.dp))
+                                Text(
+                                    text = "Scanning library…",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+
+                    state.viewMode == LibraryViewMode.PLAYLISTS && state.selectedPlaylist == null -> {
+                        PlaylistsOverviewGrid(
+                            playlists = state.playlists,
+                            horizontalPadding = metrics.horizontalPadding,
+                            gridSpacing = metrics.gridSpacing,
+                            onCreatePlaylist = { showNewPlaylistDialog = true },
+                            onOpenPlaylist = viewModel::onOpenPlaylist,
+                            onDeletePlaylist = viewModel::onDeletePlaylist,
+                        )
+                    }
+
+                    state.videos.isEmpty() && state.subfolders.isEmpty() -> {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(metrics.horizontalPadding),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            when {
+                                state.visualQueryLabel != null -> ExpressiveStatusCard(
+                                    icon = Icons.Rounded.ImageSearch,
+                                    title = if (state.isVectorSearching) "Searching scenes…" else "No matching scenes",
+                                    message = if (state.isVectorSearching) {
+                                        "Comparing embeddings across ${state.visualIndexProgress.totalEmbeddings} indexed keyframes…"
+                                    } else {
+                                        "No indexed videos closely matched \"${state.visualQueryLabel}\"."
+                                    },
+                                    primaryActionLabel = "Clear visual search",
+                                    onPrimaryAction = viewModel::onClearVisualQuery,
+                                )
+                                state.query.isNotBlank() -> ExpressiveStatusCard(
+                                    icon = Icons.Rounded.SearchOff,
+                                    title = "No matches",
+                                    message = "Nothing in this library matches \"${state.query.trim()}\".",
+                                    primaryActionLabel = "Clear search",
+                                    onPrimaryAction = { viewModel.onQueryChange("") },
+                                )
+                                state.viewMode == LibraryViewMode.FAVORITES -> ExpressiveStatusCard(
+                                    icon = Icons.Rounded.Favorite,
+                                    title = "No favorites yet",
+                                    message = "Tap the menu on any video card to star your favorites for instant access.",
+                                    primaryActionLabel = "Browse all videos",
+                                    onPrimaryAction = { viewModel.onSetViewMode(LibraryViewMode.ALL) },
+                                )
+                                state.selectedPlaylist != null -> ExpressiveStatusCard(
+                                    icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                                    title = "\"${state.selectedPlaylist!!.name}\" is empty",
+                                    message = "Tap the ⋮ button on any video card to add it to this playlist.",
+                                    primaryActionLabel = "Back to playlists",
+                                    onPrimaryAction = { viewModel.onClosePlaylist() },
+                                )
+                                else -> ExpressiveStatusCard(
+                                    icon = Icons.Rounded.VideoLibrary,
+                                    title = "No videos found",
+                                    message = "No playable video files were found in this folder.",
+                                    primaryActionLabel = "Pick another folder",
+                                    onPrimaryAction = { folderPicker.launch(null) },
+                                    secondaryActionLabel = "Rescan",
+                                    onSecondaryAction = viewModel::refresh,
+                                )
+                            }
+                        }
+                    }
+
+                    else -> {
+                        if (state.layoutMode == LibraryLayoutMode.GRID) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 1680.dp)
+                                    .fillMaxSize(),
+                            ) {
+                                LazyVerticalGrid(
+                                    state = gridState,
+                                    columns = GridCells.Adaptive(minSize = metrics.gridMinCardWidth),
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = metrics.horizontalPadding,
+                                        end = metrics.horizontalPadding + 10.dp,
+                                        top = 12.dp,
+                                        bottom = 56.dp,
+                                    ),
+                                    horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
+                                    verticalArrangement = Arrangement.spacedBy(metrics.gridSpacing + 4.dp),
+                                ) {
+                                    if (activeSourceUnavailable) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            OfflineSourceBanner(onRefresh = viewModel::refresh)
+                                        }
+                                    }
+
+                                    if (state.visualQueryLabel != null) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            VisualQueryBanner(
+                                                label = state.visualQueryLabel!!,
+                                                imageUri = state.visualQueryImageUri,
+                                                bitmap = state.visualQueryBitmap,
+                                                resultCount = state.videos.size,
+                                                isSearching = state.isVectorSearching,
+                                                onClear = viewModel::onClearVisualQuery,
+                                            )
+                                        }
+                                    }
+
+                                    if (state.selectedPlaylist != null) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            PlaylistHeaderRow(
+                                                name = state.selectedPlaylist!!.name,
+                                                count = state.videos.size,
+                                                onBack = { viewModel.onClosePlaylist() },
+                                            )
+                                        }
+                                    }
+
+                                    if (state.viewMode == LibraryViewMode.FOLDERS && state.currentFolderPath.isNotEmpty() && state.query.isBlank()) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            FolderBreadcrumbBar(
+                                                currentPath = state.currentFolderPath,
+                                                onNavigateRoot = { viewModel.onEnterFolder("") },
+                                                onNavigateTo = viewModel::onEnterFolder,
+                                            )
+                                        }
+                                    }
+
+                                    if (
+                                        state.viewMode == LibraryViewMode.ALL &&
+                                        state.query.isBlank() &&
+                                        state.visualQueryLabel == null &&
+                                        state.continueWatching.isNotEmpty()
+                                    ) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            ContinueWatchingShelf(
+                                                videos = state.continueWatching,
+                                                progressMap = state.progressMap,
+                                                onOpenVideo = { video ->
+                                                    viewModel.stopPreview()
+                                                    onOpenVideo(video, null)
+                                                },
+                                                onEnsureThumbnail = viewModel::ensureThumbnail,
+                                            )
+                                        }
+                                    }
+
+                                    if (state.subfolders.isNotEmpty()) {
+                                        items(
+                                            items = state.subfolders,
+                                            key = { "folder_${it.path}" },
+                                        ) { folder ->
+                                            FolderGridCard(
+                                                folder = folder,
+                                                onClick = { viewModel.onEnterFolder(folder.path) },
+                                            )
+                                        }
+                                    }
+
+                                    if (
+                                        state.viewMode == LibraryViewMode.ALL &&
+                                        state.query.isBlank() &&
+                                        state.visualQueryLabel == null &&
+                                        state.continueWatching.isNotEmpty()
+                                    ) {
+                                        item(span = { GridItemSpan(maxLineSpan) }) {
+                                            SectionHeadingRow(
+                                                title = "Library",
+                                                count = state.videos.size,
+                                            )
+                                        }
+                                    }
+
+                                    items(
+                                        items = state.videos,
+                                        key = { it.id },
+                                    ) { video ->
+                                        val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
+                                        val isPreviewing = state.previewState.activeVideoId == video.id
+                                        val visualHit = state.visualSearchHits[video.id]
+                                        VideoGridCard(
+                                            video = video,
+                                            progressFraction = progress,
+                                            isPreviewing = isPreviewing,
+                                            previewPlayer = if (isPreviewing) viewModel.previewPlayer else null,
+                                            previewState = state.previewState,
+                                            visualHit = visualHit,
+                                            onOpen = {
+                                                viewModel.stopPreview()
+                                                val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
+                                                onOpenVideo(video, jumpMs)
+                                            },
+                                            onInspect = { viewModel.onInspectVideo(video) },
+                                            onToggleFavorite = { viewModel.onToggleFavorite(video) },
+                                            onRequestThumbnail = { viewModel.ensureThumbnail(video) },
+                                            onStartPreview = { viewModel.startPreview(video) },
+                                            onStopPreview = viewModel::stopPreview,
+                                            onBeginPreviewScrub = viewModel::beginPreviewScrub,
+                                            onScrubPreview = viewModel::scrubPreview,
+                                            onEndPreviewScrub = viewModel::endPreviewScrub,
+                                        )
+                                    }
+
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        Text(
+                                            text = "Hover with S Pen or long-press any video to preview · ${state.videos.size} videos",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 18.dp, bottom = 8.dp),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+
+                                ExpressiveLazyGridScrollbar(
+                                    gridState = gridState,
+                                    modifier = Modifier.align(Alignment.CenterEnd),
+                                )
+                            }
+                        } else {
+                            val detailed = state.layoutMode == LibraryLayoutMode.DETAILED_LIST
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 1280.dp)
+                                    .fillMaxSize(),
+                            ) {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(
+                                        start = metrics.horizontalPadding,
+                                        end = metrics.horizontalPadding + 12.dp,
+                                        top = 12.dp,
+                                        bottom = 56.dp,
+                                    ),
+                                    verticalArrangement = Arrangement.spacedBy(if (detailed) 12.dp else 8.dp),
+                                ) {
+                                    if (activeSourceUnavailable) {
+                                        item(key = "offline_banner") {
+                                            OfflineSourceBanner(onRefresh = viewModel::refresh)
+                                        }
+                                    }
+
+                                    if (state.visualQueryLabel != null) {
+                                        item(key = "visual_query_banner") {
+                                            VisualQueryBanner(
+                                                label = state.visualQueryLabel!!,
+                                                imageUri = state.visualQueryImageUri,
+                                                bitmap = state.visualQueryBitmap,
+                                                resultCount = state.videos.size,
+                                                isSearching = state.isVectorSearching,
+                                                onClear = viewModel::onClearVisualQuery,
+                                            )
+                                        }
+                                    }
+
+                                    if (state.selectedPlaylist != null) {
+                                        item(key = "playlist_header") {
+                                            PlaylistHeaderRow(
+                                                name = state.selectedPlaylist!!.name,
+                                                count = state.videos.size,
+                                                onBack = { viewModel.onClosePlaylist() },
+                                            )
+                                        }
+                                    }
+
+                                    if (state.viewMode == LibraryViewMode.FOLDERS && state.currentFolderPath.isNotEmpty() && state.query.isBlank()) {
+                                        item(key = "folder_crumbs") {
+                                            FolderBreadcrumbBar(
+                                                currentPath = state.currentFolderPath,
+                                                onNavigateRoot = { viewModel.onEnterFolder("") },
+                                                onNavigateTo = viewModel::onEnterFolder,
+                                            )
+                                        }
+                                    }
+
+                                    if (
+                                        state.viewMode == LibraryViewMode.ALL &&
+                                        state.query.isBlank() &&
+                                        state.visualQueryLabel == null &&
+                                        state.continueWatching.isNotEmpty()
+                                    ) {
+                                        item(key = "continue_watching") {
+                                            ContinueWatchingShelf(
+                                                videos = state.continueWatching,
+                                                progressMap = state.progressMap,
+                                                onOpenVideo = { video ->
+                                                    viewModel.stopPreview()
+                                                    onOpenVideo(video, null)
+                                                },
+                                                onEnsureThumbnail = viewModel::ensureThumbnail,
+                                            )
+                                        }
+                                        item(key = "library_heading") {
+                                            SectionHeadingRow(
+                                                title = "Library",
+                                                count = state.videos.size,
+                                            )
+                                        }
+                                    }
+
+                                    if (state.subfolders.isNotEmpty()) {
+                                        items(
+                                            items = state.subfolders,
+                                            key = { "folder_row_${it.path}" },
+                                        ) { folder ->
+                                            FolderListRow(
+                                                folder = folder,
+                                                onClick = { viewModel.onEnterFolder(folder.path) },
+                                            )
+                                        }
+                                    }
+
+                                    items(
+                                        items = state.videos,
+                                        key = { it.id },
+                                    ) { video ->
+                                        val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
+                                        val isPreviewing = state.previewState.activeVideoId == video.id
+                                        val visualHit = state.visualSearchHits[video.id]
+                                        VideoListRow(
+                                            video = video,
+                                            progressFraction = progress,
+                                            detailed = detailed,
+                                            isCompactScreen = metrics.formFactor == FormFactor.COMPACT,
+                                            isPreviewing = isPreviewing,
+                                            previewPlayer = if (isPreviewing) viewModel.previewPlayer else null,
+                                            previewState = state.previewState,
+                                            visualHit = visualHit,
+                                            onOpen = {
+                                                viewModel.stopPreview()
+                                                val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
+                                                onOpenVideo(video, jumpMs)
+                                            },
+                                            onInspect = { viewModel.onInspectVideo(video) },
+                                            onToggleFavorite = { viewModel.onToggleFavorite(video) },
+                                            onRequestThumbnail = { viewModel.ensureThumbnail(video) },
+                                            onStartPreview = { viewModel.startPreview(video) },
+                                            onStopPreview = viewModel::stopPreview,
+                                            onBeginPreviewScrub = viewModel::beginPreviewScrub,
+                                            onScrubPreview = viewModel::scrubPreview,
+                                            onEndPreviewScrub = viewModel::endPreviewScrub,
+                                        )
+                                    }
+
+                                    item(key = "list_footer") {
+                                        Text(
+                                            text = "Hover with S Pen or long-press any video to preview · ${state.videos.size} videos",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 18.dp, bottom = 8.dp),
+                                            textAlign = TextAlign.Center,
+                                        )
+                                    }
+                                }
+
+                                ExpressiveLazyListScrollbar(
+                                    listState = listState,
+                                    modifier = Modifier.align(Alignment.CenterEnd),
+                                )
+                            }
                         }
                     }
                 }
@@ -783,6 +998,45 @@ fun LibraryScreen(
     }
 }
 
+private fun LibraryViewMode.navIcon(): ImageVector = when (this) {
+    LibraryViewMode.ALL -> Icons.Rounded.VideoLibrary
+    LibraryViewMode.FOLDERS -> Icons.Rounded.Folder
+    LibraryViewMode.FAVORITES -> Icons.Rounded.Favorite
+    LibraryViewMode.PLAYLISTS -> Icons.AutoMirrored.Rounded.PlaylistPlay
+}
+
+@Composable
+private fun SectionHeadingRow(
+    title: String,
+    count: Int,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        ) {
+            Text(
+                text = count.toString(),
+                style = MaterialTheme.typography.labelMedium,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun VisualQueryBanner(
     label: String,
@@ -793,14 +1047,13 @@ private fun VisualQueryBanner(
     onClear: () -> Unit,
 ) {
     Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.42f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.42f),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -810,8 +1063,8 @@ private fun VisualQueryBanner(
                     contentDescription = label,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(width = 60.dp, height = 38.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+                        .size(width = 64.dp, height = 40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
                 )
             } else if (!imageUri.isNullOrBlank()) {
                 val model = remember(imageUri) {
@@ -822,15 +1075,15 @@ private fun VisualQueryBanner(
                     contentDescription = label,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
-                        .size(width = 60.dp, height = 38.dp)
-                        .clip(RoundedCornerShape(8.dp)),
+                        .size(width = 64.dp, height = 40.dp)
+                        .clip(RoundedCornerShape(10.dp)),
                 )
             } else {
                 Icon(
                     imageVector = Icons.Rounded.AutoAwesome,
                     contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(24.dp),
                 )
             }
             Column(modifier = Modifier.weight(1f)) {
@@ -842,7 +1095,7 @@ private fun VisualQueryBanner(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (isSearching) "Searching visual embeddings…" else "$resultCount matching scenes · tap to jump to timestamp",
+                    text = if (isSearching) "Searching visual embeddings…" else "$resultCount matching scenes · tap any match to jump straight to that moment",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -850,11 +1103,14 @@ private fun VisualQueryBanner(
                 )
             }
             if (isSearching) {
-                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                CircularWavyProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
             }
             FilledTonalIconButton(
                 onClick = onClear,
-                modifier = Modifier.size(32.dp),
+                modifier = Modifier.size(34.dp),
             ) {
                 Icon(Icons.Rounded.Close, contentDescription = "Clear visual search", modifier = Modifier.size(16.dp))
             }
@@ -865,14 +1121,13 @@ private fun VisualQueryBanner(
 @Composable
 private fun OfflineSourceBanner(onRefresh: () -> Unit) {
     Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
@@ -901,7 +1156,7 @@ private fun PlaylistHeaderRow(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FilledTonalIconButton(onClick = onBack) {
             Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to playlists")
@@ -924,33 +1179,32 @@ private fun FolderListRow(
 ) {
     Surface(
         onClick = onClick,
-        shape = MaterialTheme.shapes.medium,
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                modifier = Modifier.size(42.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                modifier = Modifier.size(46.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = Icons.Rounded.Folder,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                     )
                 }
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = folder.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -969,6 +1223,7 @@ private fun FolderListRow(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ContinueWatchingShelf(
     videos: List<VideoItem>,
@@ -976,19 +1231,16 @@ private fun ContinueWatchingShelf(
     onOpenVideo: (VideoItem) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
 ) {
+    val playBadgeShape = MaterialShapes.Cookie9Sided.toShape()
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = "CONTINUE WATCHING",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        SectionHeadingRow(title = "Continue watching", count = videos.size)
         LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             items(items = videos, key = { "cw_${it.id}" }) { video ->
                 LaunchedEffect(video.id, video.thumbnailPath) {
@@ -1002,89 +1254,104 @@ private fun ContinueWatchingShelf(
 
                 Surface(
                     onClick = { onOpenVideo(video) },
-                    shape = MaterialTheme.shapes.large,
+                    shape = RoundedCornerShape(24.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.width(228.dp),
+                    modifier = Modifier
+                        .width(304.dp)
+                        .aspectRatio(16f / 9.2f),
                 ) {
-                    Column {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        val thumbModel = remember(video.thumbnailPath) {
+                            val p = video.thumbnailPath ?: return@remember null
+                            if (p.startsWith("http://") || p.startsWith("https://")) p else File(p)
+                        }
+                        if (thumbModel != null) {
+                            AsyncImage(
+                                model = thumbModel,
+                                contentDescription = video.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
-                                .background(Color(0xFF101922)),
-                        ) {
-                            val thumbModel = remember(video.thumbnailPath) {
-                                val p = video.thumbnailPath ?: return@remember null
-                                if (p.startsWith("http://") || p.startsWith("https://")) p else File(p)
-                            }
-                            if (thumbModel != null) {
-                                AsyncImage(
-                                    model = thumbModel,
-                                    contentDescription = video.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            listOf(Color.Transparent, Color(0xBB000000)),
-                                        ),
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        0.0f to Color.Transparent,
+                                        0.38f to Color(0x2809090B),
+                                        1.0f to Color(0xE809090B),
                                     ),
+                                ),
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(12.dp)
+                                .size(40.dp)
+                                .clip(playBadgeShape)
+                                .background(MaterialTheme.colorScheme.primary),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.PlayArrow,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(22.dp),
                             )
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier
-                                    .align(Alignment.Center)
-                                    .size(34.dp),
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(20.dp))
-                                }
-                            }
-                            if (remainingMs > 0L) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xC005080C),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(6.dp),
-                                ) {
-                                    Text(
-                                        text = "${VideoFormats.formatDurationMs(remainingMs)} left",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                                    )
+                                Text(
+                                    text = video.title,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (remainingMs > 0L) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color(0xB809090B),
+                                    ) {
+                                        Text(
+                                            text = "${VideoFormats.formatDurationMs(remainingMs)} left",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                        )
+                                    }
                                 }
                             }
                             Box(
                                 modifier = Modifier
-                                    .align(Alignment.BottomStart)
                                     .fillMaxWidth()
-                                    .height(3.5.dp)
-                                    .background(Color(0x88000000)),
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(Color.White.copy(alpha = 0.22f)),
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth(fraction)
-                                        .height(3.5.dp)
+                                        .fillMaxWidth(fraction.coerceIn(0.02f, 1f))
+                                        .height(4.dp)
+                                        .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary),
                                 )
                             }
                         }
-                        Text(
-                            text = video.title,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                        )
                     }
                 }
             }
@@ -1134,19 +1401,21 @@ private fun FolderGridCard(
     folder: FolderEntry,
     onClick: () -> Unit,
 ) {
-    Surface(
-        onClick = onClick,
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+            .padding(bottom = 4.dp),
     ) {
-        Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
-            ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f),
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 val thumbModel = remember(folder.previewThumbnailPath) {
                     val p = folder.previewThumbnailPath ?: return@remember null
                     if (p.startsWith("http://") || p.startsWith("https://")) p else File(p)
@@ -1161,7 +1430,7 @@ private fun FolderGridCard(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(Color(0x8805080C)),
+                            .background(Color(0x9409090B)),
                     )
                 }
                 Icon(
@@ -1173,8 +1442,8 @@ private fun FolderGridCard(
                         .size(44.dp),
                 )
                 Surface(
-                    shape = RoundedCornerShape(7.dp),
-                    color = Color(0xC005080C),
+                    shape = CircleShape,
+                    color = Color(0xC809090B),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(8.dp),
@@ -1183,32 +1452,33 @@ private fun FolderGridCard(
                         text = "${folder.videoCount} videos",
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
                     )
                 }
             }
-            Text(
-                text = folder.name,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-            )
         }
+        Text(
+            text = folder.name,
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 4.dp, top = 8.dp),
+        )
     }
 }
 
 @Composable
 private fun PlaylistsOverviewGrid(
     playlists: List<PlaylistItem>,
-    horizontalPadding: androidx.compose.ui.unit.Dp,
-    gridSpacing: androidx.compose.ui.unit.Dp,
+    horizontalPadding: Dp,
+    gridSpacing: Dp,
     onCreatePlaylist: () -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
 ) {
     LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 260.dp),
+        columns = GridCells.Adaptive(minSize = 270.dp),
         modifier = Modifier
             .widthIn(max = 1600.dp)
             .fillMaxSize(),
@@ -1227,11 +1497,7 @@ private fun PlaylistsOverviewGrid(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    text = "PLAYLISTS (${playlists.size})",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
+                SectionHeadingRow(title = "Playlists", count = playlists.size)
                 FilledTonalButton(
                     onClick = onCreatePlaylist,
                     shape = CircleShape,
@@ -1245,34 +1511,40 @@ private fun PlaylistsOverviewGrid(
 
         if (playlists.isEmpty()) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                ExpressiveStatusCard(
-                    icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                    title = "Create your first playlist",
-                    message = "Group videos across folders, USB drives, and servers into custom queues.",
-                    primaryActionLabel = "New playlist",
-                    onPrimaryAction = onCreatePlaylist,
-                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 32.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    ExpressiveStatusCard(
+                        icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                        title = "Create your first playlist",
+                        message = "Group videos across folders, USB drives, and servers into custom queues.",
+                        primaryActionLabel = "New playlist",
+                        onPrimaryAction = onCreatePlaylist,
+                    )
+                }
             }
         } else {
             items(items = playlists, key = { it.id }) { pl ->
                 Surface(
-                    shape = MaterialTheme.shapes.large,
+                    shape = RoundedCornerShape(22.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
+                        .clip(RoundedCornerShape(22.dp))
                         .clickable { onOpenPlaylist(pl.id) },
                 ) {
                     Row(
                         modifier = Modifier.padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Surface(
-                            shape = MaterialTheme.shapes.medium,
+                            shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.primaryContainer,
-                            modifier = Modifier.size(44.dp),
+                            modifier = Modifier.size(48.dp),
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
@@ -1314,12 +1586,12 @@ private fun PlaylistsOverviewGrid(
 private fun LibraryTopHeader(
     state: LibraryUiState,
     formFactor: FormFactor,
-    horizontalPadding: androidx.compose.ui.unit.Dp,
+    horizontalPadding: Dp,
+    useNavigationRail: Boolean,
     onQueryChange: (String) -> Unit,
     onPickImageSearch: () -> Unit,
     onOpenSmartSearch: () -> Unit,
     onSelectSource: (String?) -> Unit,
-    onSetViewMode: (LibraryViewMode) -> Unit,
     onSetLayoutMode: (LibraryLayoutMode) -> Unit,
     onPickFolder: () -> Unit,
     onAddDownloads: () -> Unit,
@@ -1330,8 +1602,9 @@ private fun LibraryTopHeader(
 ) {
     val visualSearchReady = state.visualModelState.status == VisualModelStatus.READY
     val visualBusy = state.visualModelState.status == VisualModelStatus.DOWNLOADING || state.visualIndexProgress.isRunning
+
     Surface(
-        color = MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
+        color = MaterialTheme.colorScheme.background,
     ) {
         Column(
             modifier = Modifier
@@ -1345,13 +1618,13 @@ private fun LibraryTopHeader(
                 if (formFactor == FormFactor.EXPANDED) {
                     Row(
                         modifier = Modifier
-                            .widthIn(max = 1600.dp)
+                            .widthIn(max = 1680.dp)
                             .fillMaxWidth()
-                            .padding(horizontal = horizontalPadding, vertical = 12.dp),
+                            .padding(horizontal = horizontalPadding, vertical = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
-                        BrandAndSourceSelector(
+                        EditorialSourceHeader(
                             state = state,
                             onSelectSource = onSelectSource,
                             onPickFolder = onPickFolder,
@@ -1365,7 +1638,11 @@ private fun LibraryTopHeader(
                             visualSearchReady = visualSearchReady,
                             onQueryChange = onQueryChange,
                             onPickImageSearch = onPickImageSearch,
-                            modifier = Modifier.width(320.dp),
+                            modifier = Modifier.width(340.dp),
+                        )
+                        LayoutModeConnectedGroup(
+                            selected = state.layoutMode,
+                            onSelect = onSetLayoutMode,
                         )
                         ExpressiveSortSplitButton(
                             sortField = state.sortField,
@@ -1373,14 +1650,13 @@ private fun LibraryTopHeader(
                             onSelectField = onSortFieldChange,
                             onToggleDirection = onToggleSortDirection,
                         )
-                        HeaderUtilityActions(
-                            isSyncing = state.isSyncing,
-                            visualSearchReady = visualSearchReady,
-                            visualBusy = visualBusy,
-                            onOpenSmartSearch = onOpenSmartSearch,
-                            onRefresh = onRefresh,
-                            onOpenSources = onOpenSources,
-                        )
+                        if (state.isSyncing) {
+                            LoadingIndicator(modifier = Modifier.size(34.dp))
+                        } else {
+                            FilledTonalIconButton(onClick = onRefresh) {
+                                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh library")
+                            }
+                        }
                     }
                 } else {
                     Column(
@@ -1394,7 +1670,7 @@ private fun LibraryTopHeader(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
-                            BrandAndSourceSelector(
+                            EditorialSourceHeader(
                                 state = state,
                                 onSelectSource = onSelectSource,
                                 onPickFolder = onPickFolder,
@@ -1402,21 +1678,46 @@ private fun LibraryTopHeader(
                                 onOpenSources = onOpenSources,
                                 modifier = Modifier.weight(1f),
                             )
-                            HeaderUtilityActions(
-                                isSyncing = state.isSyncing,
-                                visualSearchReady = visualSearchReady,
-                                visualBusy = visualBusy,
-                                onOpenSmartSearch = onOpenSmartSearch,
-                                onRefresh = onRefresh,
-                                onOpenSources = onOpenSources,
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (!useNavigationRail) {
+                                    FilledTonalIconButton(onClick = onOpenSmartSearch) {
+                                        if (visualBusy) {
+                                            CircularWavyProgressIndicator(
+                                                modifier = Modifier.size(18.dp),
+                                                color = MaterialTheme.colorScheme.tertiary,
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.AutoAwesome,
+                                                contentDescription = "Smart Visual Search",
+                                                tint = if (visualSearchReady) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                            )
+                                        }
+                                    }
+                                }
+                                if (state.isSyncing) {
+                                    LoadingIndicator(modifier = Modifier.size(32.dp))
+                                } else {
+                                    FilledTonalIconButton(onClick = onRefresh) {
+                                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh library")
+                                    }
+                                }
+                                if (!useNavigationRail) {
+                                    FilledTonalIconButton(onClick = onOpenSources) {
+                                        Icon(Icons.Rounded.Tune, contentDescription = "Sources & Settings")
+                                    }
+                                }
+                            }
                         }
 
                         if (formFactor == FormFactor.MEDIUM) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 ExpressiveSearchField(
                                     query = state.query,
@@ -1425,6 +1726,10 @@ private fun LibraryTopHeader(
                                     onQueryChange = onQueryChange,
                                     onPickImageSearch = onPickImageSearch,
                                     modifier = Modifier.weight(1f),
+                                )
+                                LayoutModeConnectedGroup(
+                                    selected = state.layoutMode,
+                                    onSelect = onSetLayoutMode,
                                 )
                                 ExpressiveSortSplitButton(
                                     sortField = state.sortField,
@@ -1447,10 +1752,9 @@ private fun LibraryTopHeader(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Text(
-                                    text = if (state.isSyncing) "Syncing…" else "${state.videos.size} videos",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                LayoutModeConnectedGroup(
+                                    selected = state.layoutMode,
+                                    onSelect = onSetLayoutMode,
                                 )
                                 ExpressiveSortSplitButton(
                                     sortField = state.sortField,
@@ -1463,92 +1767,56 @@ private fun LibraryTopHeader(
                     }
                 }
             }
-
-            if (state.sources.isNotEmpty()) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .widthIn(max = 1600.dp)
-                            .fillMaxWidth()
-                            .padding(horizontal = horizontalPadding, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            LibraryViewMode.entries.forEach { mode ->
-                                FilterChip(
-                                    selected = state.viewMode == mode,
-                                    onClick = { onSetViewMode(mode) },
-                                    label = { Text(mode.label) },
-                                )
-                            }
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        LayoutModeSwitcher(
-                            selected = state.layoutMode,
-                            onSelect = onSetLayoutMode,
-                        )
-                    }
-                }
-            }
-
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun LayoutModeSwitcher(
+private fun LayoutModeConnectedGroup(
     selected: LibraryLayoutMode,
     onSelect: (LibraryLayoutMode) -> Unit,
 ) {
-    Surface(
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    val items = listOf(
+        Triple(LibraryLayoutMode.GRID, Icons.Rounded.GridView, "Grid view"),
+        Triple(LibraryLayoutMode.LIST, Icons.AutoMirrored.Rounded.ViewList, "List view"),
+        Triple(LibraryLayoutMode.DETAILED_LIST, Icons.Rounded.ViewAgenda, "Detailed list"),
+    )
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier.padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            LibraryLayoutMode.entries.forEach { mode ->
-                val isSelected = selected == mode
-                val icon = when (mode) {
-                    LibraryLayoutMode.GRID -> Icons.Rounded.GridView
-                    LibraryLayoutMode.LIST -> Icons.AutoMirrored.Rounded.ViewList
-                    LibraryLayoutMode.DETAILED_LIST -> Icons.Rounded.ViewAgenda
-                }
-                Surface(
-                    onClick = { onSelect(mode) },
-                    shape = CircleShape,
-                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = "${mode.label} view",
-                        modifier = Modifier
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
-                            .size(18.dp),
-                    )
-                }
+        items.forEachIndexed { idx, (mode, icon, label) ->
+            val shapes = when (idx) {
+                0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                items.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+            }
+            FilledTonalToggleButton(
+                checked = selected == mode,
+                onCheckedChange = { onSelect(mode) },
+                shapes = shapes,
+                colors = ToggleButtonDefaults.colors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                modifier = Modifier.height(44.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }
 }
 
 @Composable
-private fun BrandAndSourceSelector(
+private fun EditorialSourceHeader(
     state: LibraryUiState,
     onSelectSource: (String?) -> Unit,
     onPickFolder: () -> Unit,
@@ -1557,186 +1825,154 @@ private fun BrandAndSourceSelector(
     modifier: Modifier = Modifier,
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val activeLabel = state.activeSource?.name
-        ?: if (state.sources.isEmpty()) "No folder" else "All libraries"
+    val activeTitle = when (state.viewMode) {
+        LibraryViewMode.FAVORITES -> "Favorites"
+        LibraryViewMode.PLAYLISTS -> "Playlists"
+        else -> state.activeSource?.name ?: if (state.sources.isEmpty()) "Vidplayer" else "All videos"
+    }
+    val activeIcon = when {
+        state.activeSource?.isLocked == true -> Icons.Rounded.Lock
+        state.activeSource?.type == MediaSourceType.EXTERNAL_STORAGE -> Icons.Rounded.SdStorage
+        state.activeSource?.type == MediaSourceType.FILESYSTEM_FOLDER ->
+            if (state.activeSource.name.equals("Downloads", ignoreCase = true)) Icons.Rounded.Download
+            else Icons.Rounded.FolderOpen
+        state.activeSource?.type == MediaSourceType.VIDS_SERVER -> Icons.Rounded.Dns
+        state.activeSource?.type == MediaSourceType.SMB_SHARE -> Icons.Rounded.Lan
+        state.activeSource?.type == MediaSourceType.WEBDAV_SERVER -> Icons.Rounded.Cloud
+        state.activeSource != null -> Icons.Rounded.Folder
+        else -> Icons.Rounded.VideoLibrary
+    }
 
-    Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f, fill = false)) {
-            Text(
-                text = "VIDPLAYER",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-            Box {
-                Surface(
-                    onClick = { menuExpanded = true },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                    modifier = Modifier.padding(top = 4.dp),
+    Box(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(16.dp))
+                .clickable { menuExpanded = true }
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val icon = when {
-                            state.activeSource?.isLocked == true -> Icons.Rounded.Lock
-                            state.activeSource?.type == MediaSourceType.EXTERNAL_STORAGE -> Icons.Rounded.SdStorage
-                            state.activeSource?.type == MediaSourceType.FILESYSTEM_FOLDER ->
-                                if (state.activeSource.name.equals("Downloads", ignoreCase = true)) Icons.Rounded.Download
-                                else Icons.Rounded.FolderOpen
-                            state.activeSource?.type == MediaSourceType.VIDS_SERVER -> Icons.Rounded.Dns
-                            state.activeSource?.type == MediaSourceType.SMB_SHARE -> Icons.Rounded.Lan
-                            state.activeSource?.type == MediaSourceType.WEBDAV_SERVER -> Icons.Rounded.Cloud
-                            else -> Icons.Rounded.Folder
-                        }
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.primary,
-                        )
-                        Text(
-                            text = activeLabel,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.widthIn(max = 180.dp),
-                        )
-                        Icon(
-                            imageVector = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Switch library",
-                            modifier = Modifier.size(16.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text(
+                        text = activeTitle,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowDown,
+                        contentDescription = "Switch source",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(22.dp),
+                    )
                 }
-
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    if (state.sources.size > 1) {
-                        DropdownMenuItem(
-                            text = { Text("All libraries") },
-                            leadingIcon = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                            trailingIcon = {
-                                if (state.activeSourceId == null) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null)
-                                }
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onSelectSource(null)
-                            },
-                        )
-                    }
-                    state.sources.forEach { source: MediaSource ->
-                        val icon = when {
-                            source.isLocked -> Icons.Rounded.Lock
-                            source.type == MediaSourceType.EXTERNAL_STORAGE -> Icons.Rounded.SdStorage
-                            source.type == MediaSourceType.FILESYSTEM_FOLDER ->
-                                if (source.name.equals("Downloads", ignoreCase = true)) Icons.Rounded.Download
-                                else Icons.Rounded.FolderOpen
-                            source.type == MediaSourceType.VIDS_SERVER -> Icons.Rounded.Dns
-                            source.type == MediaSourceType.SMB_SHARE -> Icons.Rounded.Lan
-                            source.type == MediaSourceType.WEBDAV_SERVER -> Icons.Rounded.Cloud
-                            else -> Icons.Rounded.Folder
-                        }
-                        DropdownMenuItem(
-                            text = { Text("${source.name} (${source.videoCount})") },
-                            leadingIcon = { Icon(icon, contentDescription = null) },
-                            trailingIcon = {
-                                if (state.activeSourceId == source.id) {
-                                    Icon(Icons.Rounded.Check, contentDescription = null)
-                                }
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onSelectSource(source.id)
-                            },
-                        )
-                    }
-                    if (state.sources.isNotEmpty()) {
-                        HorizontalDivider()
-                    }
-                    DropdownMenuItem(
-                        text = { Text("Add Downloads folder") },
-                        leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onAddDownloads()
-                        },
+                    Icon(
+                        imageVector = activeIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp),
                     )
-                    DropdownMenuItem(
-                        text = { Text("Add folder (USB / SD / Internal)") },
-                        leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onPickFolder()
+                    Text(
+                        text = if (state.isSyncing) {
+                            "Syncing library…"
+                        } else {
+                            "${state.videos.size} videos · ${state.sources.size} ${if (state.sources.size == 1) "source" else "sources"}"
                         },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Manage sources & settings") },
-                        leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
-                        onClick = {
-                            menuExpanded = false
-                            onOpenSources()
-                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
+        }
+
+        DropdownMenu(
+            expanded = menuExpanded,
+            onDismissRequest = { menuExpanded = false },
+        ) {
+            if (state.sources.size > 1) {
+                DropdownMenuItem(
+                    text = { Text("All sources") },
+                    leadingIcon = { Icon(Icons.Rounded.VideoLibrary, contentDescription = null) },
+                    trailingIcon = {
+                        if (state.activeSourceId == null) {
+                            Icon(Icons.Rounded.Check, contentDescription = null)
+                        }
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onSelectSource(null)
+                    },
+                )
+            }
+            state.sources.forEach { source: MediaSource ->
+                val icon = when {
+                    source.isLocked -> Icons.Rounded.Lock
+                    source.type == MediaSourceType.EXTERNAL_STORAGE -> Icons.Rounded.SdStorage
+                    source.type == MediaSourceType.FILESYSTEM_FOLDER ->
+                        if (source.name.equals("Downloads", ignoreCase = true)) Icons.Rounded.Download
+                        else Icons.Rounded.FolderOpen
+                    source.type == MediaSourceType.VIDS_SERVER -> Icons.Rounded.Dns
+                    source.type == MediaSourceType.SMB_SHARE -> Icons.Rounded.Lan
+                    source.type == MediaSourceType.WEBDAV_SERVER -> Icons.Rounded.Cloud
+                    else -> Icons.Rounded.Folder
+                }
+                DropdownMenuItem(
+                    text = { Text("${source.name} (${source.videoCount})") },
+                    leadingIcon = { Icon(icon, contentDescription = null) },
+                    trailingIcon = {
+                        if (state.activeSourceId == source.id) {
+                            Icon(Icons.Rounded.Check, contentDescription = null)
+                        }
+                    },
+                    onClick = {
+                        menuExpanded = false
+                        onSelectSource(source.id)
+                    },
+                )
+            }
+            if (state.sources.isNotEmpty()) {
+                HorizontalDivider()
+            }
+            DropdownMenuItem(
+                text = { Text("Add Downloads folder") },
+                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
+                onClick = {
+                    menuExpanded = false
+                    onAddDownloads()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Add folder (USB / SD / Internal)") },
+                leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
+                onClick = {
+                    menuExpanded = false
+                    onPickFolder()
+                },
+            )
+            DropdownMenuItem(
+                text = { Text("Manage sources & settings") },
+                leadingIcon = { Icon(Icons.Rounded.Tune, contentDescription = null) },
+                onClick = {
+                    menuExpanded = false
+                    onOpenSources()
+                },
+            )
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
-private fun HeaderUtilityActions(
-    isSyncing: Boolean,
-    visualSearchReady: Boolean,
-    visualBusy: Boolean,
-    onOpenSmartSearch: () -> Unit,
-    onRefresh: () -> Unit,
-    onOpenSources: () -> Unit,
-) {
-    Row(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        FilledTonalIconButton(onClick = onOpenSmartSearch) {
-            if (visualBusy) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(18.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "Smart Visual Search",
-                    tint = if (visualSearchReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSecondaryContainer,
-                )
-            }
-        }
-        if (isSyncing) {
-            LoadingIndicator(modifier = Modifier.size(32.dp))
-        } else {
-            FilledTonalIconButton(onClick = onRefresh) {
-                Icon(Icons.Rounded.Refresh, contentDescription = "Refresh library")
-            }
-        }
-        FilledTonalIconButton(onClick = onOpenSources) {
-            Icon(Icons.Rounded.Tune, contentDescription = "Sources & Settings")
-        }
-    }
-}
-
 @Composable
 private fun ExpressiveSearchField(
     query: String,
@@ -1747,30 +1983,29 @@ private fun ExpressiveSearchField(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        modifier = modifier.height(44.dp),
+        modifier = modifier.height(48.dp),
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(start = 14.dp, end = 6.dp),
+                .padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Icon(
                 imageVector = Icons.Rounded.Search,
                 contentDescription = null,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(19.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                 if (query.isEmpty()) {
                     Text(
-                        text = if (visualSearchReady) "Search titles or scenes…" else "Search titles…",
+                        text = if (visualSearchReady) "Search titles or scenes…" else "Search library…",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -1787,16 +2022,15 @@ private fun ExpressiveSearchField(
                 )
             }
             if (isVectorSearching) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
-                    strokeWidth = 2.dp,
-                    color = MaterialTheme.colorScheme.primary,
+                CircularWavyProgressIndicator(
+                    modifier = Modifier.size(18.dp),
+                    color = MaterialTheme.colorScheme.tertiary,
                 )
             }
             if (query.isNotEmpty()) {
                 IconButton(
                     onClick = { onQueryChange("") },
-                    modifier = Modifier.size(28.dp),
+                    modifier = Modifier.size(30.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
@@ -1805,16 +2039,28 @@ private fun ExpressiveSearchField(
                     )
                 }
             }
-            IconButton(
+            Surface(
                 onClick = onPickImageSearch,
-                modifier = Modifier.size(32.dp),
+                shape = CircleShape,
+                color = if (visualSearchReady) {
+                    MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f)
+                } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest
+                },
+                contentColor = if (visualSearchReady) {
+                    MaterialTheme.colorScheme.onTertiaryContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                modifier = Modifier.size(36.dp),
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.ImageSearch,
-                    contentDescription = "Search by image",
-                    tint = if (visualSearchReady) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(18.dp),
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.ImageSearch,
+                        contentDescription = "Search by image",
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
         }
     }

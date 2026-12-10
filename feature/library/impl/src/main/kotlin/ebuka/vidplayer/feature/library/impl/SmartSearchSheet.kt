@@ -1,7 +1,9 @@
 package ebuka.vidplayer.feature.library.impl
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -28,11 +30,14 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -40,9 +45,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ebuka.vidplayer.core.model.VideoFormats
@@ -52,7 +59,7 @@ import ebuka.vidplayer.core.model.VisualModelState
 import ebuka.vidplayer.core.model.VisualModelStatus
 import ebuka.vidplayer.core.search.VisualModelManager
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SmartSearchSheet(
     modelState: VisualModelState,
@@ -76,32 +83,33 @@ fun SmartSearchSheet(
         sheetState = sheetState,
         sheetMaxWidth = 560.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
     ) {
         LazyColumn(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 620.dp),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+                .heightIn(max = 640.dp),
+            contentPadding = PaddingValues(start = 24.dp, end = 24.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             item {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(40.dp),
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(MaterialShapes.Cookie9Sided.toShape())
+                            .background(MaterialTheme.colorScheme.tertiaryContainer),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
-                        }
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.size(24.dp),
+                        )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -120,25 +128,24 @@ fun SmartSearchSheet(
 
             item {
                 Surface(
-                    shape = MaterialTheme.shapes.extraLarge,
+                    shape = RoundedCornerShape(26.dp),
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
                         when (modelState.status) {
                             VisualModelStatus.NOT_DOWNLOADED, VisualModelStatus.ERROR -> {
                                 Text(
                                     text = "Search videos by describing a scene or picking any photo — 100% private and offline.",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodyLarge,
                                     color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "Downloads the Apache 2.0 EmbeddingGemma 2 Text-Vision model (~370 MB) directly to device storage.",
+                                    text = "Downloads the open Apache 2.0 EmbeddingGemma 2 Text-Vision bundle (~370 MB) directly to device storage.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -153,6 +160,7 @@ fun SmartSearchSheet(
                                 Button(
                                     onClick = onDownloadModel,
                                     shape = CircleShape,
+                                    contentPadding = PaddingValues(vertical = 14.dp),
                                     modifier = Modifier.fillMaxWidth(),
                                 ) {
                                     Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -174,21 +182,21 @@ fun SmartSearchSheet(
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        text = "Downloading EmbeddingGemma 2…",
-                                        style = MaterialTheme.typography.titleSmall,
+                                        text = "Downloading EmbeddingGemma 2",
+                                        style = MaterialTheme.typography.titleMedium,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
                                         text = "${(modelState.downloadProgress * 100).toInt()}%",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.tertiary,
                                     )
                                 }
-                                LinearProgressIndicator(
+                                LinearWavyProgressIndicator(
                                     progress = { modelState.downloadProgress },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(8.dp),
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                    modifier = Modifier.fillMaxWidth(),
                                 )
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -200,7 +208,7 @@ fun SmartSearchSheet(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
-                                    OutlinedButton(
+                                    FilledTonalButton(
                                         onClick = onCancelDownload,
                                         shape = CircleShape,
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -216,18 +224,18 @@ fun SmartSearchSheet(
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Icon(
                                         Icons.Rounded.CheckCircle,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(20.dp),
+                                        tint = MaterialTheme.colorScheme.tertiary,
+                                        modifier = Modifier.size(22.dp),
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "Model ready on device",
-                                            style = MaterialTheme.typography.titleSmall,
+                                            style = MaterialTheme.typography.titleMedium,
                                             color = MaterialTheme.colorScheme.onSurface,
                                         )
                                         Text(
@@ -242,7 +250,7 @@ fun SmartSearchSheet(
                                             onPickImageSearch()
                                         },
                                         shape = CircleShape,
-                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                                     ) {
                                         Icon(Icons.Rounded.ImageSearch, contentDescription = null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
@@ -258,15 +266,14 @@ fun SmartSearchSheet(
             if (modelState.status == VisualModelStatus.READY) {
                 item {
                     Surface(
-                        shape = MaterialTheme.shapes.extraLarge,
+                        shape = RoundedCornerShape(26.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -274,22 +281,23 @@ fun SmartSearchSheet(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "LIBRARY INDEX",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    text = "Library index",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                 )
                                 Text(
-                                    text = "${indexProgress.indexedVideos} / ${indexProgress.totalVideos} videos · ${indexProgress.totalEmbeddings} vectors",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = "${indexProgress.indexedVideos}/${indexProgress.totalVideos} · ${indexProgress.totalEmbeddings} scenes",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.tertiary,
                                 )
                             }
 
-                            LinearProgressIndicator(
+                            LinearWavyProgressIndicator(
                                 progress = { indexProgress.progressFraction },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(7.dp),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                amplitude = { if (indexProgress.isRunning && !indexProgress.pausedForPlayback) 1f else 0f },
+                                modifier = Modifier.fillMaxWidth(),
                             )
 
                             val statusLine = when {
@@ -302,7 +310,7 @@ fun SmartSearchSheet(
                                 !indexProgress.lastError.isNullOrBlank() ->
                                     indexProgress.lastError!!
                                 indexProgress.totalVideos > 0 && indexProgress.indexedVideos >= indexProgress.totalVideos ->
-                                    "All videos indexed — type any scene description or pick a photo"
+                                    "All videos indexed — describe any scene or pick a photo"
                                 else ->
                                     "Tap Index Now to analyze remaining keyframes"
                             }
@@ -320,7 +328,7 @@ fun SmartSearchSheet(
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 if (indexProgress.isRunning) {
                                     FilledTonalButton(
@@ -340,15 +348,15 @@ fun SmartSearchSheet(
                                     ) {
                                         Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text(if (indexProgress.indexedVideos > 0) "Index New" else "Index Now")
+                                        Text(if (indexProgress.indexedVideos > 0) "Index new" else "Index now")
                                     }
                                 }
-                                OutlinedButton(
+                                FilledTonalButton(
                                     onClick = { onStartIndexing(true) },
                                     shape = CircleShape,
                                 ) {
                                     Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
+                                    Spacer(Modifier.width(6.dp))
                                     Text("Re-index")
                                 }
                             }
@@ -357,27 +365,35 @@ fun SmartSearchSheet(
                 }
 
                 item {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "KEYFRAME SAMPLING DENSITY",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = "Keyframe sampling density",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
                         )
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
                         ) {
-                            VisualIndexDensity.entries.forEach { preset ->
-                                FilterChip(
-                                    selected = density == preset,
-                                    onClick = { onSelectDensity(preset) },
-                                    label = { Text(preset.label) },
+                            val presets = VisualIndexDensity.entries
+                            presets.forEachIndexed { idx, preset ->
+                                val shapes = when (idx) {
+                                    0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
+                                    presets.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()
+                                    else -> ButtonGroupDefaults.connectedMiddleButtonShapes()
+                                }
+                                FilledTonalToggleButton(
+                                    checked = density == preset,
+                                    onCheckedChange = { onSelectDensity(preset) },
+                                    shapes = shapes,
                                     modifier = Modifier.weight(1f),
-                                )
+                                ) {
+                                    Text(preset.label)
+                                }
                             }
                         }
                         Text(
-                            text = "${density.label}: ${density.description} (duplicates >94% cosine auto-pruned)",
+                            text = "${density.label}: ${density.description} · duplicates >94% auto-pruned",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -386,20 +402,19 @@ fun SmartSearchSheet(
 
                 item {
                     Surface(
-                        shape = MaterialTheme.shapes.large,
+                        shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Icon(
@@ -436,7 +451,7 @@ fun SmartSearchSheet(
                         colors = ButtonDefaults.outlinedButtonColors(
                             contentColor = MaterialTheme.colorScheme.error,
                         ),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
