@@ -11,6 +11,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.fragment.app.FragmentActivity
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
@@ -79,6 +84,18 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
                             if (!navigator.goBack()) {
                                 finish()
                             }
+                        },
+                        transitionSpec = {
+                            fadeIn(tween(180, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(130, easing = FastOutSlowInEasing))
+                        },
+                        popTransitionSpec = {
+                            fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(100, easing = FastOutSlowInEasing))
+                        },
+                        predictivePopTransitionSpec = {
+                            fadeIn(tween(150, easing = FastOutSlowInEasing)) togetherWith
+                                fadeOut(tween(100, easing = FastOutSlowInEasing))
                         },
                         entryDecorators = listOf(
                             rememberSaveableStateHolderNavEntryDecorator(),
