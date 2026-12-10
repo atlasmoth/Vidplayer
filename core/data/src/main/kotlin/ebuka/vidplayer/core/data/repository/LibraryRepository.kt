@@ -106,6 +106,9 @@ class LibraryRepository(
     fun observeContinueWatching(limit: Int = 20): Flow<List<VideoItem>> =
         videoDao.observeContinueWatching(limit).map { list -> list.map { it.toDomain() } }
 
+    fun observeRecentlyWatched(limit: Int = 100): Flow<List<VideoItem>> =
+        videoDao.observeRecentlyWatched(limit).map { list -> list.map { it.toDomain() } }
+
     fun observeFavorites(
         query: String = "",
         sortField: SortField = SortField.LAST_VIEWED,

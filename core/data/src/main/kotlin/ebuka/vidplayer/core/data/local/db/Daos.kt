@@ -53,6 +53,17 @@ interface VideoDao {
     )
     fun observeContinueWatching(limit: Int = 20): Flow<List<VideoEntity>>
 
+    @Query(
+        """
+        SELECT v.* FROM videos v
+        LEFT JOIN playback_progress p ON v.id = p.videoId
+        WHERE v.lastViewedAtMs > 0 OR p.updatedAtMs IS NOT NULL
+        ORDER BY MAX(v.lastViewedAtMs, COALESCE(p.updatedAtMs, 0)) DESC
+        LIMIT :limit
+        """,
+    )
+    fun observeRecentlyWatched(limit: Int = 100): Flow<List<VideoEntity>>
+
     @Query("SELECT * FROM videos")
     suspend fun getAll(): List<VideoEntity>
 
