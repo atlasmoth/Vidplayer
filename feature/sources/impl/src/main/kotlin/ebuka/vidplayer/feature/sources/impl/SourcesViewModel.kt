@@ -154,10 +154,6 @@ class SourcesViewModel(
         }
     }
 
-    fun onAddDownloadsFolder() {
-        onAddFilesystemFolder(filesystemScanner.downloadsPath(), "Downloads")
-    }
-
     fun onAddFilesystemFolder(path: String, displayName: String? = null) {
         val includeSubfolders = localState.value.includeSubfolders
         viewModelScope.launch {

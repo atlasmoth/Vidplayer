@@ -3,7 +3,10 @@ package ebuka.vidplayer.feature.library.impl
 import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -126,6 +129,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -144,14 +148,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import ebuka.vidplayer.core.designsystem.adaptive.FormFactor
 import ebuka.vidplayer.core.designsystem.adaptive.rememberAdaptiveMetrics
+import ebuka.vidplayer.core.designsystem.components.ExpressiveFolderBrowserDialog
 import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyGridScrollbar
 import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyListScrollbar
 import ebuka.vidplayer.core.designsystem.components.ExpressiveScrollToTopFab
 import ebuka.vidplayer.core.designsystem.components.ExpressiveStatusCard
+import ebuka.vidplayer.core.designsystem.components.FolderBrowserEntry
 import ebuka.vidplayer.core.model.FolderEntry
 import ebuka.vidplayer.core.model.LibraryLayoutMode
 import ebuka.vidplayer.core.model.LibraryViewMode
@@ -182,10 +191,14 @@ fun LibraryScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var showSmartSearchSheet by remember { mutableStateOf(false) }
     var showRecentlyWatchedSidebar by remember { mutableStateOf(false) }
+    var showFolderBrowserDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingOpenFolderBrowser by rememberSaveable { mutableStateOf(false) }
+    var quickDirectories by remember { mutableStateOf(viewModel.quickDirectories()) }
 
     val useNavigationRail = metrics.formFactor != FormFactor.COMPACT
     val railState = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Collapsed)
@@ -214,22 +227,48 @@ fun LibraryScreen(
         if (uri != null) viewModel.onAddFolder(uri)
     }
 
-    val downloadsPermissionLauncher = rememberLauncherForActivityResult(
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
-        if (granted) viewModel.onAddDownloadsFolder()
+        if (granted && pendingOpenFolderBrowser) {
+            pendingOpenFolderBrowser = false
+            quickDirectories = viewModel.quickDirectories()
+            showFolderBrowserDialog = true
+        } else {
+            pendingOpenFolderBrowser = false
+        }
     }
 
-    val addDownloads: () -> Unit = {
-        if (viewModel.hasDownloadsAccess()) {
-            viewModel.onAddDownloadsFolder()
-        } else {
-            val perm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                Manifest.permission.READ_MEDIA_VIDEO
-            } else {
-                Manifest.permission.READ_EXTERNAL_STORAGE
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && pendingOpenFolderBrowser) {
+                pendingOpenFolderBrowser = false
+                if (viewModel.hasAllFilesAccess()) {
+                    quickDirectories = viewModel.quickDirectories()
+                    showFolderBrowserDialog = true
+                }
             }
-            downloadsPermissionLauncher.launch(perm)
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val requestAddFolder: () -> Unit = {
+        if (viewModel.hasAllFilesAccess()) {
+            quickDirectories = viewModel.quickDirectories()
+            showFolderBrowserDialog = true
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            pendingOpenFolderBrowser = true
+            val intent = Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}"),
+            )
+            runCatching { context.startActivity(intent) }.onFailure {
+                context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+            }
+        } else {
+            pendingOpenFolderBrowser = true
+            storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
         }
     }
 
@@ -347,7 +386,7 @@ fun LibraryScreen(
                         }
 
                         FloatingActionButton(
-                            onClick = { folderPicker.launch(null) },
+                            onClick = requestAddFolder,
                             containerColor = MaterialTheme.colorScheme.primaryContainer,
                             contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
                             elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp, 0.dp, 0.dp),
@@ -447,8 +486,7 @@ fun LibraryScreen(
                     onOpenSmartSearch = { showSmartSearchSheet = true },
                     onSelectSource = viewModel::onSelectSource,
                     onSetLayoutMode = viewModel::onSetLayoutMode,
-                    onPickFolder = { folderPicker.launch(null) },
-                    onAddDownloads = addDownloads,
+                    onAddFolder = requestAddFolder,
                     onSortFieldChange = viewModel::onSortFieldChange,
                     onToggleSortDirection = viewModel::onToggleSortDirection,
                     onRefresh = viewModel::refresh,
@@ -522,11 +560,11 @@ fun LibraryScreen(
                             ExpressiveStatusCard(
                                 icon = Icons.Rounded.CreateNewFolder,
                                 title = "Choose a video folder",
-                                message = "Pick any folder on internal storage, Downloads, USB OTG, SD card, SMB/WebDAV, or a Vids server.",
+                                message = "Pick any folder on internal storage, Downloads, SD card, or USB OTG, or connect a network server.",
                                 primaryActionLabel = "Add folder",
-                                onPrimaryAction = { folderPicker.launch(null) },
-                                secondaryActionLabel = "Add Downloads",
-                                onSecondaryAction = addDownloads,
+                                onPrimaryAction = requestAddFolder,
+                                secondaryActionLabel = "Manage sources",
+                                onSecondaryAction = onOpenSources,
                             )
                         }
                     }
@@ -1028,6 +1066,24 @@ fun LibraryScreen(
             onToggleChargingOnly = viewModel::onSetVisualIndexChargingOnly,
             onPickImageSearch = launchImageSearch,
             onDismiss = { showSmartSearchSheet = false },
+        )
+    }
+
+    if (showFolderBrowserDialog) {
+        ExpressiveFolderBrowserDialog(
+            quickDirectories = quickDirectories.map { FolderBrowserEntry(it.name, it.path, it.isExternal) },
+            listSubdirectories = { path ->
+                viewModel.listSubdirectories(path).map { FolderBrowserEntry(it.name, it.path, it.isExternal) }
+            },
+            onSelectFolder = { path, name ->
+                showFolderBrowserDialog = false
+                viewModel.onAddFilesystemFolder(path, name)
+            },
+            onOpenSystemPicker = {
+                showFolderBrowserDialog = false
+                folderPicker.launch(null)
+            },
+            onDismiss = { showFolderBrowserDialog = false },
         )
     }
 
@@ -1678,8 +1734,7 @@ private fun LibraryTopHeader(
     onOpenSmartSearch: () -> Unit,
     onSelectSource: (String?) -> Unit,
     onSetLayoutMode: (LibraryLayoutMode) -> Unit,
-    onPickFolder: () -> Unit,
-    onAddDownloads: () -> Unit,
+    onAddFolder: () -> Unit,
     onSortFieldChange: (SortField) -> Unit,
     onToggleSortDirection: () -> Unit,
     onRefresh: () -> Unit,
@@ -1712,8 +1767,7 @@ private fun LibraryTopHeader(
                         EditorialSourceHeader(
                             state = state,
                             onSelectSource = onSelectSource,
-                            onPickFolder = onPickFolder,
-                            onAddDownloads = onAddDownloads,
+                            onAddFolder = onAddFolder,
                             onOpenSources = onOpenSources,
                             modifier = Modifier.weight(1f),
                         )
@@ -1758,8 +1812,7 @@ private fun LibraryTopHeader(
                             EditorialSourceHeader(
                                 state = state,
                                 onSelectSource = onSelectSource,
-                                onPickFolder = onPickFolder,
-                                onAddDownloads = onAddDownloads,
+                                onAddFolder = onAddFolder,
                                 onOpenSources = onOpenSources,
                                 modifier = Modifier.weight(1f),
                             )
@@ -1904,8 +1957,7 @@ private fun LayoutModeConnectedGroup(
 private fun EditorialSourceHeader(
     state: LibraryUiState,
     onSelectSource: (String?) -> Unit,
-    onPickFolder: () -> Unit,
-    onAddDownloads: () -> Unit,
+    onAddFolder: () -> Unit,
     onOpenSources: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2030,19 +2082,11 @@ private fun EditorialSourceHeader(
                 HorizontalDivider()
             }
             DropdownMenuItem(
-                text = { Text("Add Downloads folder") },
-                leadingIcon = { Icon(Icons.Rounded.Download, contentDescription = null) },
-                onClick = {
-                    menuExpanded = false
-                    onAddDownloads()
-                },
-            )
-            DropdownMenuItem(
-                text = { Text("Add folder (USB / SD / Internal)") },
+                text = { Text("Add folder") },
                 leadingIcon = { Icon(Icons.Rounded.CreateNewFolder, contentDescription = null) },
                 onClick = {
                     menuExpanded = false
-                    onPickFolder()
+                    onAddFolder()
                 },
             )
             DropdownMenuItem(

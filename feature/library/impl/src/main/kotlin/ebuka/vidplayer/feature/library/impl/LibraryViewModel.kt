@@ -630,20 +630,32 @@ class LibraryViewModel(
         }
     }
 
-    fun hasDownloadsAccess(): Boolean =
-        filesystemScanner.hasAllFilesAccess() || filesystemScanner.hasMediaVideoPermission()
+    fun hasAllFilesAccess(): Boolean = filesystemScanner.hasAllFilesAccess()
 
-    fun onAddDownloadsFolder() {
+    fun quickDirectories() = filesystemScanner.quickDirectories()
+
+    fun listSubdirectories(path: String) = filesystemScanner.listSubdirectories(path)
+
+    fun onAddFilesystemFolder(path: String, displayName: String? = null) {
         viewModelScope.launch {
             localOverlay.update { it.copy(isSyncing = true, errorMessage = null) }
             val result = libraryRepository.addFilesystemFolder(
-                path = filesystemScanner.downloadsPath(),
-                displayName = "Downloads",
+                path = path,
+                displayName = displayName,
                 includeSubfolders = true,
             )
-            result.onFailure { err ->
-                localOverlay.update { it.copy(errorMessage = err.message ?: "Could not open Downloads folder.") }
-            }
+            result.fold(
+                onSuccess = { source ->
+                    localOverlay.update {
+                        it.copy(actionMessage = "Added ${source.name} (${source.videoCount} videos)")
+                    }
+                },
+                onFailure = { err ->
+                    localOverlay.update {
+                        it.copy(errorMessage = err.message ?: "Could not open folder.")
+                    }
+                },
+            )
             localOverlay.update { it.copy(isSyncing = false) }
         }
     }

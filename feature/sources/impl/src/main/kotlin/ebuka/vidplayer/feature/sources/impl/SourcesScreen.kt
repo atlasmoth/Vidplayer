@@ -104,9 +104,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import ebuka.vidplayer.core.data.fs.StorageDirectory
 import ebuka.vidplayer.core.designsystem.adaptive.FormFactor
 import ebuka.vidplayer.core.designsystem.adaptive.rememberAdaptiveMetrics
+import ebuka.vidplayer.core.designsystem.components.ExpressiveFolderBrowserDialog
+import ebuka.vidplayer.core.designsystem.components.FolderBrowserEntry
 import ebuka.vidplayer.core.model.DuplicateVideoGroup
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
@@ -134,7 +135,7 @@ fun SourcesScreen(
     var showWebDavDialog by rememberSaveable { mutableStateOf(false) }
     var showFolderBrowserDialog by rememberSaveable { mutableStateOf(false) }
     var showStorageSheet by rememberSaveable { mutableStateOf(false) }
-    var pendingAddDownloads by rememberSaveable { mutableStateOf(false) }
+    var pendingOpenFolderBrowser by rememberSaveable { mutableStateOf(false) }
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -156,15 +157,15 @@ fun SourcesScreen(
         if (uri != null) viewModel.onFolderPicked(uri)
     }
 
-    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+    val storagePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
     ) { granted ->
         viewModel.refreshSystemState()
-        if (granted && pendingAddDownloads) {
-            pendingAddDownloads = false
-            viewModel.onAddDownloadsFolder()
+        if (granted && pendingOpenFolderBrowser) {
+            pendingOpenFolderBrowser = false
+            showFolderBrowserDialog = true
         } else {
-            pendingAddDownloads = false
+            pendingOpenFolderBrowser = false
         }
     }
 
@@ -178,9 +179,11 @@ fun SourcesScreen(
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 viewModel.refreshSystemState()
-                if (pendingAddDownloads && (viewModel.uiState.value.hasAllFilesAccess || viewModel.uiState.value.hasMediaPermission)) {
-                    pendingAddDownloads = false
-                    viewModel.onAddDownloadsFolder()
+                if (pendingOpenFolderBrowser) {
+                    pendingOpenFolderBrowser = false
+                    if (viewModel.uiState.value.hasAllFilesAccess) {
+                        showFolderBrowserDialog = true
+                    }
                 }
             }
         }
@@ -198,7 +201,16 @@ fun SourcesScreen(
                 context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
             }
         } else {
-            mediaPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            storagePermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+        }
+    }
+
+    val requestAddFolder: () -> Unit = {
+        if (state.hasAllFilesAccess) {
+            showFolderBrowserDialog = true
+        } else {
+            pendingOpenFolderBrowser = true
+            openAllFilesAccessSettings()
         }
     }
 
@@ -220,19 +232,6 @@ fun SourcesScreen(
                 putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             }
             context.startActivity(fallback)
-        }
-    }
-
-    val requestDownloadsAccessAndAdd: () -> Unit = {
-        if (state.hasAllFilesAccess || state.hasMediaPermission) {
-            viewModel.onAddDownloadsFolder()
-        } else {
-            pendingAddDownloads = true
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                mediaPermissionLauncher.launch(Manifest.permission.READ_MEDIA_VIDEO)
-            } else {
-                mediaPermissionLauncher.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
         }
     }
 
@@ -296,15 +295,7 @@ fun SourcesScreen(
                             AddSourceActionsCard(
                                 state = state,
                                 onToggleSubfolders = viewModel::setIncludeSubfolders,
-                                onPickSafFolder = { folderPicker.launch(null) },
-                                onAddDownloads = requestDownloadsAccessAndAdd,
-                                onBrowseDeviceFolders = {
-                                    if (state.hasAllFilesAccess || state.hasMediaPermission) {
-                                        showFolderBrowserDialog = true
-                                    } else {
-                                        openAllFilesAccessSettings()
-                                    }
-                                },
+                                onAddFolder = requestAddFolder,
                                 onGrantAllFilesAccess = openAllFilesAccessSettings,
                                 onOpenServerDialog = { showServerDialog = true },
                                 onOpenSmbDialog = { showSmbDialog = true },
@@ -397,15 +388,7 @@ fun SourcesScreen(
                         AddSourceActionsCard(
                             state = state,
                             onToggleSubfolders = viewModel::setIncludeSubfolders,
-                            onPickSafFolder = { folderPicker.launch(null) },
-                            onAddDownloads = requestDownloadsAccessAndAdd,
-                            onBrowseDeviceFolders = {
-                                if (state.hasAllFilesAccess || state.hasMediaPermission) {
-                                    showFolderBrowserDialog = true
-                                } else {
-                                    openAllFilesAccessSettings()
-                                }
-                            },
+                            onAddFolder = requestAddFolder,
                             onGrantAllFilesAccess = openAllFilesAccessSettings,
                             onOpenServerDialog = { showServerDialog = true },
                             onOpenSmbDialog = { showSmbDialog = true },
@@ -524,17 +507,18 @@ fun SourcesScreen(
     }
 
     if (showFolderBrowserDialog) {
-        DeviceFolderBrowserDialog(
-            quickDirectories = state.quickDirectories,
-            hasAllFilesAccess = state.hasAllFilesAccess,
-            listSubdirectories = viewModel::listSubdirectories,
-            onGrantAllFilesAccess = {
-                showFolderBrowserDialog = false
-                openAllFilesAccessSettings()
+        ExpressiveFolderBrowserDialog(
+            quickDirectories = state.quickDirectories.map { FolderBrowserEntry(it.name, it.path, it.isExternal) },
+            listSubdirectories = { path ->
+                viewModel.listSubdirectories(path).map { FolderBrowserEntry(it.name, it.path, it.isExternal) }
             },
             onSelectFolder = { path, name ->
                 showFolderBrowserDialog = false
                 viewModel.onAddFilesystemFolder(path, name)
+            },
+            onOpenSystemPicker = {
+                showFolderBrowserDialog = false
+                folderPicker.launch(null)
             },
             onDismiss = { showFolderBrowserDialog = false },
         )
@@ -545,9 +529,7 @@ fun SourcesScreen(
 private fun AddSourceActionsCard(
     state: SourcesUiState,
     onToggleSubfolders: (Boolean) -> Unit,
-    onPickSafFolder: () -> Unit,
-    onAddDownloads: () -> Unit,
-    onBrowseDeviceFolders: () -> Unit,
+    onAddFolder: () -> Unit,
     onGrantAllFilesAccess: () -> Unit,
     onOpenServerDialog: () -> Unit,
     onOpenSmbDialog: () -> Unit,
@@ -570,77 +552,49 @@ private fun AddSourceActionsCard(
                 color = MaterialTheme.colorScheme.primary,
             )
             Text(
-                text = "Pick folders from Downloads, internal storage, SD cards, or USB OTG drives, or connect a Vids LAN server.",
+                text = "Add any folder on internal storage, Downloads, SD card, or USB OTG, or connect a network server.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Row(
+            Button(
+                onClick = onAddFolder,
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                shape = CircleShape,
             ) {
-                Button(
-                    onClick = onAddDownloads,
-                    modifier = Modifier.weight(1f),
-                    shape = CircleShape,
-                ) {
-                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Downloads")
-                }
-                FilledTonalButton(
-                    onClick = onBrowseDeviceFolders,
-                    modifier = Modifier.weight(1f),
-                    shape = CircleShape,
-                ) {
-                    Icon(Icons.Rounded.FolderOpen, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Device folders")
-                }
+                Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("Add folder")
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 FilledTonalButton(
-                    onClick = onPickSafFolder,
-                    modifier = Modifier.weight(1f),
-                    shape = CircleShape,
-                ) {
-                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("USB / SD picker")
-                }
-                OutlinedButton(
                     onClick = onOpenServerDialog,
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                 ) {
                     Icon(Icons.Rounded.Dns, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Vids server")
+                    Spacer(Modifier.width(6.dp))
+                    Text("Vids", maxLines = 1)
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onOpenSmbDialog,
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                 ) {
                     Icon(Icons.Rounded.Lan, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("SMB / NAS")
+                    Spacer(Modifier.width(6.dp))
+                    Text("SMB", maxLines = 1)
                 }
-                OutlinedButton(
+                FilledTonalButton(
                     onClick = onOpenWebDavDialog,
                     modifier = Modifier.weight(1f),
                     shape = CircleShape,
                 ) {
                     Icon(Icons.Rounded.Cloud, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("WebDAV")
+                    Spacer(Modifier.width(6.dp))
+                    Text("WebDAV", maxLines = 1)
                 }
             }
 
@@ -726,7 +680,7 @@ private fun SavedSourcesSection(
                 border = null,
             ) {
                 Text(
-                    text = "No folders added yet. Tap \"Downloads\", \"Device folders\", or \"USB / SD picker\" above to get started.",
+                    text = "No folders added yet. Tap \"Add folder\" above to get started.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier
@@ -1140,150 +1094,6 @@ private fun PreferencesSection(
             }
         }
     }
-}
-
-@Composable
-private fun DeviceFolderBrowserDialog(
-    quickDirectories: List<StorageDirectory>,
-    hasAllFilesAccess: Boolean,
-    listSubdirectories: (String) -> List<StorageDirectory>,
-    onGrantAllFilesAccess: () -> Unit,
-    onSelectFolder: (path: String, name: String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var currentPath by rememberSaveable { mutableStateOf<String?>(null) }
-    val currentTitle = currentPath?.let { File(it).name.ifBlank { it } } ?: "Device storage"
-    val entries = remember(currentPath, quickDirectories) {
-        val path = currentPath
-        if (path == null) quickDirectories else listSubdirectories(path)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (currentPath != null) {
-                    IconButton(
-                        onClick = {
-                            val parent = File(currentPath!!).parent
-                            currentPath = if (parent == null || quickDirectories.any { it.path == currentPath }) {
-                                null
-                            } else {
-                                parent
-                            }
-                        },
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Up")
-                    }
-                }
-                Text(currentTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 380.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (!hasAllFilesAccess) {
-                    Surface(
-                        shape = MaterialTheme.shapes.medium,
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "Grant All Files Access to browse subfolders",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(onClick = onGrantAllFilesAccess) {
-                                Text("Grant")
-                            }
-                        }
-                    }
-                }
-
-                LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(entries, key = { it.path }) { dir ->
-                        Surface(
-                            shape = MaterialTheme.shapes.medium,
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(MaterialTheme.shapes.medium)
-                                .clickable {
-                                    if (hasAllFilesAccess) {
-                                        currentPath = dir.path
-                                    } else {
-                                        onSelectFolder(dir.path, dir.name)
-                                    }
-                                },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Icon(
-                                    imageVector = if (dir.name == "Downloads") Icons.Rounded.Download
-                                    else if (dir.isExternal) Icons.Rounded.SdStorage
-                                    else Icons.Rounded.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                )
-                                Text(
-                                    text = dir.name,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    modifier = Modifier.weight(1f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (hasAllFilesAccess) {
-                                    TextButton(
-                                        onClick = { onSelectFolder(dir.path, dir.name) },
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                    ) {
-                                        Text("Use")
-                                    }
-                                    Icon(
-                                        Icons.Rounded.ChevronRight,
-                                        contentDescription = "Open folder",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            if (currentPath != null) {
-                Button(
-                    onClick = { onSelectFolder(currentPath!!, currentTitle) },
-                    shape = CircleShape,
-                ) {
-                    Text("Use this folder")
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
-            }
-        },
-    )
 }
 
 @Composable
