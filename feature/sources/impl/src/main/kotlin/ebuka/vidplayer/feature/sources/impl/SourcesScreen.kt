@@ -342,10 +342,12 @@ fun SourcesScreen(
                         item {
                             StorageAndBackupCard(
                                 isAnalyzing = state.isAnalyzingStorage,
+                                hasVidsServer = state.sources.any { it.type == MediaSourceType.VIDS_SERVER },
                                 onAnalyzeStorage = {
                                     viewModel.analyzeStorage()
                                     showStorageSheet = true
                                 },
+                                onSyncLanProgress = viewModel::syncLanProgress,
                                 onExportBackup = { exportBackupLauncher.launch("vidplayer-backup.json") },
                                 onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                             )
@@ -429,10 +431,12 @@ fun SourcesScreen(
                     item {
                         StorageAndBackupCard(
                             isAnalyzing = state.isAnalyzingStorage,
+                            hasVidsServer = state.sources.any { it.type == MediaSourceType.VIDS_SERVER },
                             onAnalyzeStorage = {
                                 viewModel.analyzeStorage()
                                 showStorageSheet = true
                             },
+                            onSyncLanProgress = viewModel::syncLanProgress,
                             onExportBackup = { exportBackupLauncher.launch("vidplayer-backup.json") },
                             onImportBackup = { importBackupLauncher.launch(arrayOf("application/json", "*/*")) },
                         )
@@ -1319,7 +1323,9 @@ private fun WebDavServerDialog(
 @Composable
 private fun StorageAndBackupCard(
     isAnalyzing: Boolean,
+    hasVidsServer: Boolean,
     onAnalyzeStorage: () -> Unit,
+    onSyncLanProgress: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
 ) {
@@ -1351,6 +1357,17 @@ private fun StorageAndBackupCard(
                 }
                 Spacer(Modifier.width(8.dp))
                 Text("Analyze duplicates & storage")
+            }
+            if (hasVidsServer) {
+                FilledTonalButton(
+                    onClick = onSyncLanProgress,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Sync progress with Vids LAN")
+                }
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1528,16 +1545,20 @@ private fun StorageAnalyzerSheet(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = "${group.videos.size} copies · Save ${VideoFormats.formatBytes(group.reclaimableBytes)}",
+                                            text = if (group.isVisualMatch && group.similarityPercent != null) {
+                                                "${group.videos.size} visual matches (${group.similarityPercent}%) · Save ${VideoFormats.formatBytes(group.reclaimableBytes)}"
+                                            } else {
+                                                "${group.videos.size} copies · Save ${VideoFormats.formatBytes(group.reclaimableBytes)}"
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = if (group.isVisualMatch) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
                                         )
                                     }
                                     FilledTonalButton(
                                         onClick = { onDeleteDuplicates(group) },
                                         shape = CircleShape,
                                     ) {
-                                        Text("Keep 1")
+                                        Text(if (group.isVisualMatch) "Keep best" else "Keep 1")
                                     }
                                 }
                             }

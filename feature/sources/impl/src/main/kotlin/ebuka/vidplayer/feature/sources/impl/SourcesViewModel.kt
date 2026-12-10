@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import ebuka.vidplayer.core.data.backup.BackupManager
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.fs.StorageDirectory
+import ebuka.vidplayer.core.data.local.db.VideoDao
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.network.WifiTransferServer
 import ebuka.vidplayer.core.data.repository.LibraryRepository
@@ -23,6 +24,8 @@ import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.WifiTransferState
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.NetworkCredentialStore
+import ebuka.vidplayer.core.search.VisualIndexCoordinator
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -75,6 +78,8 @@ class SourcesViewModel(
     private val credentialStore: NetworkCredentialStore,
     private val storageAnalyzer: StorageAnalyzer,
     private val backupManager: BackupManager,
+    private val videoDao: VideoDao,
+    private val visualIndexCoordinator: VisualIndexCoordinator,
     val vaultManager: BiometricVaultManager,
 ) : ViewModel() {
 
@@ -395,9 +400,42 @@ class SourcesViewModel(
     fun analyzeStorage() {
         viewModelScope.launch {
             localState.update { it.copy(isAnalyzingStorage = true) }
-            val report = storageAnalyzer.analyze()
+            val report = runStorageAnalysisWithVisualDupes()
             localState.update { it.copy(storageReport = report, isAnalyzingStorage = false) }
         }
+    }
+
+    private suspend fun runStorageAnalysisWithVisualDupes(): StorageAnalysisReport {
+        val base = storageAnalyzer.analyze()
+        val allById = videoDao.getAll().associate { it.id to it.toDomain() }
+        if (allById.size < 2) return base
+
+        val alreadyGroupedIds = base.duplicateGroups
+            .flatMap { it.videos }
+            .mapTo(HashSet()) { it.id }
+
+        val visualClusters = visualIndexCoordinator.findPerceptualDuplicates(
+            validVideoIds = allById.keys,
+            minSimilarity = 0.96f,
+        )
+
+        val visualGroups = visualClusters.mapNotNull { (ids, sim) ->
+            val ungrouped = ids.filter { it !in alreadyGroupedIds }.mapNotNull { allById[it] }
+            if (ungrouped.size < 2) return@mapNotNull null
+            val sortedBestFirst = ungrouped.sortedByDescending { it.sizeBytes }
+            DuplicateVideoGroup(
+                groupKey = "vis_${sortedBestFirst.first().id}",
+                sizeBytes = sortedBestFirst.first().sizeBytes,
+                durationMs = sortedBestFirst.first().durationMs,
+                videos = sortedBestFirst,
+                isVisualMatch = true,
+                similarityPercent = (sim * 100f).roundToInt().coerceIn(96, 100),
+            )
+        }
+
+        val combined = (base.duplicateGroups + visualGroups)
+            .sortedByDescending { it.reclaimableBytes }
+        return base.copy(duplicateGroups = combined)
     }
 
     fun deleteDuplicateCopies(group: DuplicateVideoGroup) {
@@ -407,7 +445,7 @@ class SourcesViewModel(
             for (video in extras) {
                 if (libraryRepository.deleteVideo(video).isSuccess) deletedCount++
             }
-            val updated = storageAnalyzer.analyze()
+            val updated = runStorageAnalysisWithVisualDupes()
             localState.update {
                 it.copy(
                     storageReport = updated,
@@ -420,7 +458,7 @@ class SourcesViewModel(
     fun deleteAnalyzedVideo(video: VideoItem) {
         viewModelScope.launch {
             libraryRepository.deleteVideo(video)
-            val updated = storageAnalyzer.analyze()
+            val updated = runStorageAnalysisWithVisualDupes()
             localState.update {
                 it.copy(
                     storageReport = updated,
@@ -435,13 +473,30 @@ class SourcesViewModel(
         if (broken.isEmpty()) return
         viewModelScope.launch {
             broken.forEach { libraryRepository.removeBrokenVideoEntry(it.id) }
-            val updated = storageAnalyzer.analyze()
+            val updated = runStorageAnalysisWithVisualDupes()
             localState.update {
                 it.copy(
                     storageReport = updated,
                     snackbarMessage = "Removed ${broken.size} broken library entry(s)",
                 )
             }
+        }
+    }
+
+    fun syncLanProgress() {
+        viewModelScope.launch {
+            libraryRepository.syncProgressWithVidsServers().fold(
+                onSuccess = { count ->
+                    localState.update {
+                        it.copy(snackbarMessage = "Synced watch progress ($count updated)")
+                    }
+                },
+                onFailure = { err ->
+                    localState.update {
+                        it.copy(snackbarMessage = err.message ?: "LAN progress sync failed")
+                    }
+                },
+            )
         }
     }
 

@@ -12,6 +12,7 @@ dependencies {
     implementation(projects.core.designsystem)
     implementation(projects.core.data)
     implementation(projects.core.player)
+    implementation(projects.core.search)
     implementation(projects.core.navigation)
     implementation(libs.androidx.biometric)
 }
