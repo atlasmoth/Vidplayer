@@ -4,9 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import ebuka.vidplayer.core.data.local.db.VideoDao
@@ -15,6 +19,7 @@ import ebuka.vidplayer.core.model.VisualIndexProgress
 import ebuka.vidplayer.core.model.VisualModelState
 import ebuka.vidplayer.core.model.VisualSearchHit
 import ebuka.vidplayer.core.search.work.VisualIndexWorker
+import ebuka.vidplayer.core.search.work.VisualModelDownloadWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +34,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.TimeUnit
 
 data class PendingVisualFrameQuery(
     val label: String,
@@ -81,23 +87,93 @@ class VisualIndexCoordinator(
         initialValue = VisualIndexProgress(),
     )
 
-    fun activeBackendLabel(): String = embeddingClient.activeBackend()
+    init {
+        val wm = WorkManager.getInstance(context)
+        scope.launch {
+            combine(
+                wm.getWorkInfosForUniqueWorkFlow(VisualIndexWorker.WORK_NAME),
+                wm.getWorkInfosForUniqueWorkFlow(VisualModelDownloadWorker.WORK_NAME),
+            ) { indexInfos, downloadChainInfos ->
+                indexInfos to downloadChainInfos
+            }.collect { (indexInfos, downloadChainInfos) ->
+                val downloadActive = downloadChainInfos.any { info ->
+                    info.tags.any { it.endsWith("VisualModelDownloadWorker") } &&
+                        (info.state == WorkInfo.State.ENQUEUED || info.state == WorkInfo.State.RUNNING)
+                }
+                if (downloadActive) {
+                    modelManager.markDownloadEnqueued()
+                } else {
+                    modelManager.refreshState()
+                }
 
-    fun downloadModelAndStartIndexing() {
-        modelManager.startDownload {
-            scope.launch {
-                preferencesRepository.setVisualSearchEnabled(true)
-                scheduleIndexing(forceReindex = false, ignoreChargingConstraint = true)
+                val indexActive = indexInfos.any {
+                    it.state == WorkInfo.State.ENQUEUED || it.state == WorkInfo.State.RUNNING
+                } || downloadChainInfos.any { info ->
+                    info.tags.any { it.endsWith("VisualIndexWorker") } &&
+                        info.state == WorkInfo.State.RUNNING
+                }
+                workerState.update { current ->
+                    if (indexActive && !current.isRunning) {
+                        current.copy(isRunning = true, lastError = null)
+                    } else if (!indexActive && current.isRunning) {
+                        current.copy(isRunning = false, currentVideoTitle = null, pausedForPlayback = false)
+                    } else {
+                        current
+                    }
+                }
             }
         }
     }
 
+    fun activeBackendLabel(): String = embeddingClient.activeBackend()
+
+    fun downloadModelAndStartIndexing() {
+        if (modelManager.isModelReady()) {
+            scope.launch {
+                preferencesRepository.setVisualSearchEnabled(true)
+                scheduleIndexing(forceReindex = false, ignoreChargingConstraint = true)
+            }
+            return
+        }
+
+        modelManager.markDownloadEnqueued()
+
+        val downloadConstraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val downloadRequest = OneTimeWorkRequestBuilder<VisualModelDownloadWorker>()
+            .setConstraints(downloadConstraints)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15L, TimeUnit.SECONDS)
+            .build()
+
+        val indexRequest = OneTimeWorkRequestBuilder<VisualIndexWorker>()
+            .setInputData(workDataOf(VisualIndexWorker.KEY_FORCE_REINDEX to false))
+            .build()
+
+        WorkManager.getInstance(context)
+            .beginUniqueWork(
+                VisualModelDownloadWorker.WORK_NAME,
+                ExistingWorkPolicy.KEEP,
+                downloadRequest,
+            )
+            .then(indexRequest)
+            .enqueue()
+    }
+
     fun cancelModelDownload() {
-        modelManager.cancelDownload()
+        WorkManager.getInstance(context).cancelUniqueWork(VisualModelDownloadWorker.WORK_NAME)
+        modelManager.markCancelled()
     }
 
     fun deleteModelAndIndex() {
-        pauseIndexing()
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(VisualModelDownloadWorker.WORK_NAME)
+        wm.cancelUniqueWork(VisualIndexWorker.WORK_NAME)
+        workerState.update {
+            it.copy(isRunning = false, currentVideoTitle = null, pausedForPlayback = false)
+        }
         scope.launch {
             embeddingClient.release()
             modelManager.deleteModel()
@@ -138,7 +214,11 @@ class VisualIndexCoordinator(
     }
 
     fun pauseIndexing() {
-        WorkManager.getInstance(context).cancelUniqueWork(VisualIndexWorker.WORK_NAME)
+        val wm = WorkManager.getInstance(context)
+        wm.cancelUniqueWork(VisualIndexWorker.WORK_NAME)
+        if (modelManager.isModelReady()) {
+            wm.cancelUniqueWork(VisualModelDownloadWorker.WORK_NAME)
+        }
         workerState.update {
             it.copy(isRunning = false, currentVideoTitle = null, pausedForPlayback = false)
         }

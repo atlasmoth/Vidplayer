@@ -8,6 +8,7 @@ import ebuka.vidplayer.core.search.VectorIndexStore
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
 import ebuka.vidplayer.core.search.VisualModelManager
 import ebuka.vidplayer.core.search.work.VisualIndexWorker
+import ebuka.vidplayer.core.search.work.VisualModelDownloadWorker
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.workmanager.dsl.workerOf
 import org.koin.dsl.module
@@ -31,5 +32,6 @@ val searchModule = module {
         )
     }
 
+    workerOf(::VisualModelDownloadWorker)
     workerOf(::VisualIndexWorker)
 }

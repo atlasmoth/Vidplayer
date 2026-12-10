@@ -2,6 +2,7 @@ package ebuka.vidplayer.core.search.work
 
 import android.content.Context
 import androidx.work.CoroutineWorker
+import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
 import ebuka.vidplayer.core.data.local.db.VideoDao
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
@@ -25,6 +26,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 class VisualIndexWorker(
     appContext: Context,
@@ -44,9 +46,27 @@ class VisualIndexWorker(
         val frames: List<Pair<Long, ByteArray>>,
     )
 
+    private var lastForegroundUpdateAt = 0L
+
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val stats = vectorIndexStore.stats.value
+        return VisualWorkNotifications.indexForegroundInfo(
+            context = applicationContext,
+            workId = id,
+            stageLabel = "Indexing library",
+            completed = stats.indexedVideos,
+            total = stats.indexedVideos,
+            currentTitle = null,
+            pausedForPlayback = playbackYieldSignal.isMainPlayerActive.value,
+        )
+    }
+
     override suspend fun doWork(): Result {
         if (!modelManager.isModelReady()) {
             coordinator.markWorkerFinished(error = "Download the EmbeddingGemma 2 model first")
+            return Result.success()
+        }
+        if (!activeIndexMutex.tryLock()) {
             return Result.success()
         }
 
@@ -55,6 +75,15 @@ class VisualIndexWorker(
         val density = prefs.visualIndexDensity
 
         try {
+            promoteForeground(
+                stageLabel = "Preparing",
+                completed = 0,
+                total = 0,
+                currentTitle = null,
+                pausedForPlayback = false,
+                force = true,
+            )
+
             vectorIndexStore.deleteStaleModels(VisualModelManager.MODEL_VERSION)
             if (forceReindex) {
                 vectorIndexStore.clear()
@@ -86,11 +115,22 @@ class VisualIndexWorker(
             coordinator.markWorkerStarted(totalVideos = allVideos.size, initialIndexed = passLevels.size)
 
             if (stage1Pending.isNotEmpty()) {
-                runStage1FastThumbnailPass(stage1Pending)
+                val initialFastDone = allVideos.size - stage1Pending.size
+                runStage1FastThumbnailPass(
+                    pending = stage1Pending,
+                    initialCompleted = initialFastDone,
+                    totalVideos = allVideos.size,
+                )
             }
 
             if (stage2Pending.isNotEmpty()) {
-                runStage2PipelinedDeepPass(stage2Pending, density)
+                val initialDeepDone = allVideos.size - stage2Pending.size
+                runStage2PipelinedDeepPass(
+                    pending = stage2Pending,
+                    density = density,
+                    initialCompleted = initialDeepDone,
+                    totalVideos = allVideos.size,
+                )
             }
 
             coordinator.markWorkerFinished()
@@ -103,14 +143,27 @@ class VisualIndexWorker(
             return Result.failure()
         } finally {
             embeddingClient.release()
+            if (activeIndexMutex.isLocked) {
+                activeIndexMutex.unlock()
+            }
         }
     }
 
-    private suspend fun runStage1FastThumbnailPass(pending: List<VideoItem>) = coroutineScope {
+    private suspend fun runStage1FastThumbnailPass(
+        pending: List<VideoItem>,
+        initialCompleted: Int,
+        totalVideos: Int,
+    ) = coroutineScope {
+        var completed = initialCompleted
         val chunks = pending.chunked(STAGE1_BATCH_SIZE)
         for (chunk in chunks) {
             if (isStopped) throw CancellationException()
-            yieldWhilePlaying("Fast pass · ${chunk.first().title}")
+            yieldWhilePlaying(
+                stageLabel = "Fast pass",
+                completed = completed,
+                total = totalVideos,
+                currentTitle = chunk.first().title,
+            )
 
             val thumbBytesList = chunk.map { video ->
                 async(Dispatchers.IO) {
@@ -120,7 +173,12 @@ class VisualIndexWorker(
             }.awaitAll()
 
             if (isStopped) throw CancellationException()
-            yieldWhilePlaying("Fast pass · ${chunk.first().title}")
+            yieldWhilePlaying(
+                stageLabel = "Fast pass",
+                completed = completed,
+                total = totalVideos,
+                currentTitle = chunk.first().title,
+            )
 
             val imageInputs = ArrayList<ByteArray>(chunk.size)
             val imageVideoIndices = ArrayList<Int>(chunk.size)
@@ -183,14 +241,25 @@ class VisualIndexWorker(
             if (batchToStore.isNotEmpty()) {
                 vectorIndexStore.upsertVideoVectorsBatch(batchToStore)
             }
+            completed += chunk.size
             coordinator.markPausedForPlayback(false, "Fast pass · ${chunk.last().title}")
+            promoteForeground(
+                stageLabel = "Fast pass",
+                completed = completed,
+                total = totalVideos,
+                currentTitle = chunk.last().title,
+                pausedForPlayback = false,
+            )
         }
     }
 
     private suspend fun runStage2PipelinedDeepPass(
         pending: List<VideoItem>,
         density: VisualIndexDensity,
+        initialCompleted: Int,
+        totalVideos: Int,
     ) = coroutineScope {
+        var completed = initialCompleted
         val workQueue = Channel<VideoItem>(capacity = Channel.UNLIMITED)
         for (video in pending) {
             workQueue.send(video)
@@ -225,7 +294,12 @@ class VisualIndexWorker(
             for (decoded in decodedChannel) {
                 if (isStopped) throw CancellationException()
                 val video = decoded.video
-                yieldWhilePlaying("Deep scenes · ${video.title}")
+                yieldWhilePlaying(
+                    stageLabel = "Deep scenes",
+                    completed = completed,
+                    total = totalVideos,
+                    currentTitle = video.title,
+                )
 
                 val nowMs = System.currentTimeMillis()
                 val collected = ArrayList<VideoVectorEntity>(decoded.frames.size + 1)
@@ -271,6 +345,14 @@ class VisualIndexWorker(
                 if (collected.isNotEmpty()) {
                     vectorIndexStore.upsertVideoVectors(video.id, collected)
                 }
+                completed++
+                promoteForeground(
+                    stageLabel = "Deep scenes",
+                    completed = completed,
+                    total = totalVideos,
+                    currentTitle = video.title,
+                    pausedForPlayback = false,
+                )
             }
             closer.join()
         } finally {
@@ -281,13 +363,67 @@ class VisualIndexWorker(
         }
     }
 
-    private suspend fun yieldWhilePlaying(label: String) {
+    private suspend fun yieldWhilePlaying(
+        stageLabel: String,
+        completed: Int,
+        total: Int,
+        currentTitle: String,
+    ) {
+        val label = "$stageLabel · $currentTitle"
+        var notifiedPaused = false
         while (playbackYieldSignal.isMainPlayerActive.value) {
             if (isStopped) throw CancellationException()
             coordinator.markPausedForPlayback(true, label)
+            if (!notifiedPaused) {
+                notifiedPaused = true
+                promoteForeground(
+                    stageLabel = stageLabel,
+                    completed = completed,
+                    total = total,
+                    currentTitle = currentTitle,
+                    pausedForPlayback = true,
+                    force = true,
+                )
+            }
             delay(1_200L)
         }
         coordinator.markPausedForPlayback(false, label)
+        if (notifiedPaused) {
+            promoteForeground(
+                stageLabel = stageLabel,
+                completed = completed,
+                total = total,
+                currentTitle = currentTitle,
+                pausedForPlayback = false,
+                force = true,
+            )
+        }
+    }
+
+    private suspend fun promoteForeground(
+        stageLabel: String,
+        completed: Int,
+        total: Int,
+        currentTitle: String?,
+        pausedForPlayback: Boolean,
+        force: Boolean = false,
+    ) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastForegroundUpdateAt < FOREGROUND_UPDATE_INTERVAL_MS) return
+        lastForegroundUpdateAt = now
+        runCatching {
+            setForeground(
+                VisualWorkNotifications.indexForegroundInfo(
+                    context = applicationContext,
+                    workId = id,
+                    stageLabel = stageLabel,
+                    completed = completed,
+                    total = total,
+                    currentTitle = currentTitle,
+                    pausedForPlayback = pausedForPlayback,
+                ),
+            )
+        }
     }
 
     companion object {
@@ -297,5 +433,7 @@ class VisualIndexWorker(
         private const val STAGE1_BATCH_SIZE = 8
         private const val DECODER_WORKERS = 3
         private const val PIPELINE_BUFFER_CAPACITY = 4
+        private const val FOREGROUND_UPDATE_INTERVAL_MS = 600L
+        private val activeIndexMutex = Mutex()
     }
 }
