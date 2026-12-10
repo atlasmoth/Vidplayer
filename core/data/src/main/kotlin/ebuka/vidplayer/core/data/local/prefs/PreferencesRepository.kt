@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import ebuka.vidplayer.core.model.EqualizerPreset
+import ebuka.vidplayer.core.model.LibraryLayoutMode
 import ebuka.vidplayer.core.model.LibraryViewMode
 import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.PlayerDisplayMode
@@ -31,6 +32,8 @@ class PreferencesRepository(private val context: Context) {
             activeSourceId = prefs[KEY_ACTIVE_SOURCE],
             libraryViewMode = prefs[KEY_LIBRARY_VIEW_MODE]?.let { runCatching { LibraryViewMode.valueOf(it) }.getOrNull() }
                 ?: LibraryViewMode.ALL,
+            libraryLayoutMode = prefs[KEY_LIBRARY_LAYOUT_MODE]?.let { runCatching { LibraryLayoutMode.valueOf(it) }.getOrNull() }
+                ?: LibraryLayoutMode.GRID,
             sortField = prefs[KEY_SORT_FIELD]?.let { runCatching { SortField.valueOf(it) }.getOrNull() }
                 ?: SortField.CREATED_AT,
             sortDirection = prefs[KEY_SORT_DIRECTION]?.let { runCatching { SortDirection.valueOf(it) }.getOrNull() }
@@ -74,6 +77,10 @@ class PreferencesRepository(private val context: Context) {
 
     suspend fun setLibraryViewMode(mode: LibraryViewMode) {
         context.preferencesDataStore.edit { it[KEY_LIBRARY_VIEW_MODE] = mode.name }
+    }
+
+    suspend fun setLibraryLayoutMode(mode: LibraryLayoutMode) {
+        context.preferencesDataStore.edit { it[KEY_LIBRARY_LAYOUT_MODE] = mode.name }
     }
 
     suspend fun setSortField(field: SortField) {
@@ -167,6 +174,7 @@ class PreferencesRepository(private val context: Context) {
     companion object {
         private val KEY_ACTIVE_SOURCE = stringPreferencesKey("active_source_id")
         private val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
+        private val KEY_LIBRARY_LAYOUT_MODE = stringPreferencesKey("library_layout_mode")
         private val KEY_SORT_FIELD = stringPreferencesKey("sort_field")
         private val KEY_SORT_DIRECTION = stringPreferencesKey("sort_direction")
         private val KEY_DISPLAY_MODE = stringPreferencesKey("display_mode")

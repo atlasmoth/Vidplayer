@@ -24,6 +24,7 @@ enum class ResizeMode(val label: String) {
 data class PlayerPreferences(
     val activeSourceId: String? = null,
     val libraryViewMode: LibraryViewMode = LibraryViewMode.ALL,
+    val libraryLayoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
     val sortField: SortField = SortField.CREATED_AT,
     val sortDirection: SortDirection = SortDirection.DESC,
     val displayMode: PlayerDisplayMode = PlayerDisplayMode.THEATER,

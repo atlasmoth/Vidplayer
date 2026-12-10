@@ -11,6 +11,13 @@ enum class LibraryViewMode(val label: String) {
 }
 
 @Serializable
+enum class LibraryLayoutMode(val label: String) {
+    GRID("Grid"),
+    LIST("List"),
+    DETAILED_LIST("Detailed"),
+}
+
+@Serializable
 data class PlaylistItem(
     val id: String,
     val name: String,
