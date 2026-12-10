@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,23 +37,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.ButtonGroupDefaults
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FilledTonalToggleButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -94,16 +88,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 
-private enum class RecentQueueTab(val label: String) {
-    IN_PROGRESS("In progress"),
-    ALL_RECENT("All recent"),
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun RecentlyWatchedSidebar(
     open: Boolean,
-    continueWatching: List<VideoItem>,
     recentlyWatched: List<VideoItem>,
     progressMap: Map<String, PlaybackProgress>,
     previewState: PreviewState,
@@ -112,7 +99,6 @@ fun RecentlyWatchedSidebar(
     isCompactScreen: Boolean,
     onSelectVideo: (VideoItem) -> Unit,
     onInspectVideo: (VideoItem) -> Unit,
-    onClearProgress: (String) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
     onStartPreview: (VideoItem) -> Unit,
     onStopPreview: () -> Unit,
@@ -182,7 +168,6 @@ fun RecentlyWatchedSidebar(
                 shadowElevation = 14.dp,
             ) {
                 RecentlyWatchedSidebarContent(
-                    continueWatching = continueWatching,
                     recentlyWatched = recentlyWatched,
                     progressMap = progressMap,
                     previewState = previewState,
@@ -194,7 +179,6 @@ fun RecentlyWatchedSidebar(
                         onSelectVideo(video)
                     },
                     onInspectVideo = onInspectVideo,
-                    onClearProgress = onClearProgress,
                     onEnsureThumbnail = onEnsureThumbnail,
                     onStartPreview = onStartPreview,
                     onStopPreview = onStopPreview,
@@ -208,10 +192,8 @@ fun RecentlyWatchedSidebar(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun RecentlyWatchedSidebarContent(
-    continueWatching: List<VideoItem>,
     recentlyWatched: List<VideoItem>,
     progressMap: Map<String, PlaybackProgress>,
     previewState: PreviewState,
@@ -219,28 +201,25 @@ private fun RecentlyWatchedSidebarContent(
     applySystemBarPadding: Boolean,
     onSelectVideo: (VideoItem) -> Unit,
     onInspectVideo: (VideoItem) -> Unit,
-    onClearProgress: (String) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
     onStartPreview: (VideoItem) -> Unit,
     onStopPreview: () -> Unit,
     onClose: () -> Unit,
 ) {
-    var activeTab by remember { mutableStateOf(RecentQueueTab.IN_PROGRESS) }
     var searchQuery by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
 
-    val baseList = if (activeTab == RecentQueueTab.IN_PROGRESS) continueWatching else recentlyWatched
-    val filteredVideos = remember(baseList, searchQuery) {
+    val filteredVideos = remember(recentlyWatched, searchQuery) {
         val q = searchQuery.trim()
-        if (q.isEmpty()) baseList
-        else baseList.filter {
+        if (q.isEmpty()) recentlyWatched
+        else recentlyWatched.filter {
             it.title.contains(q, ignoreCase = true) || it.fileName.contains(q, ignoreCase = true)
         }
     }
 
-    LaunchedEffect(activeTab, searchQuery) {
-        listState.scrollToItem(0)
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isNotBlank()) listState.scrollToItem(0)
     }
 
     LaunchedEffect(listState.isScrollInProgress) {
@@ -270,7 +249,7 @@ private fun RecentlyWatchedSidebarContent(
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "${continueWatching.size} in progress · ${recentlyWatched.size} recent",
+                    text = "${filteredVideos.size} ${if (filteredVideos.size == 1) "video" else "videos"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -280,41 +259,10 @@ private fun RecentlyWatchedSidebarContent(
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween),
-        ) {
-            val tabs = RecentQueueTab.entries
-            tabs.forEachIndexed { idx, tab ->
-                val shapes = if (idx == 0) {
-                    ButtonGroupDefaults.connectedLeadingButtonShapes()
-                } else {
-                    ButtonGroupDefaults.connectedTrailingButtonShapes()
-                }
-                val count = if (tab == RecentQueueTab.IN_PROGRESS) continueWatching.size else recentlyWatched.size
-                FilledTonalToggleButton(
-                    checked = activeTab == tab,
-                    onCheckedChange = { activeTab = tab },
-                    shapes = shapes,
-                    colors = ToggleButtonDefaults.colors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                        checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    ),
-                    modifier = Modifier.weight(1f),
-                ) {
-                    Text("${tab.label} ($count)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-        }
-
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 8.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp)
                 .height(44.dp),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -362,7 +310,10 @@ private fun RecentlyWatchedSidebarContent(
             }
         }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+        HorizontalDivider(
+            modifier = Modifier.padding(top = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+        )
 
         Box(
             modifier = Modifier
@@ -377,7 +328,7 @@ private fun RecentlyWatchedSidebarContent(
             ) {
                 items(
                     items = filteredVideos,
-                    key = { "recent_${activeTab.name}_${it.id}" },
+                    key = { "recent_${it.id}" },
                 ) { video ->
                     val progress = progressMap[video.id]
                     val isPreviewing = previewState.activeVideoId == video.id
@@ -387,10 +338,8 @@ private fun RecentlyWatchedSidebarContent(
                         isPreviewing = isPreviewing,
                         previewPlayer = if (isPreviewing) previewPlayer else null,
                         previewState = previewState,
-                        showMarkDone = activeTab == RecentQueueTab.IN_PROGRESS,
                         onClick = { onSelectVideo(video) },
                         onInspect = { onInspectVideo(video) },
-                        onMarkDone = { onClearProgress(video.id) },
                         onEnsureThumbnail = { onEnsureThumbnail(video) },
                         onStartPreview = { onStartPreview(video) },
                         onStopPreview = onStopPreview,
@@ -415,8 +364,6 @@ private fun RecentlyWatchedSidebarContent(
                             Text(
                                 text = if (searchQuery.isNotBlank()) {
                                     "No recent videos match \"${searchQuery.trim()}\"."
-                                } else if (activeTab == RecentQueueTab.IN_PROGRESS) {
-                                    "You're all caught up — no videos in progress."
                                 } else {
                                     "Videos you watch will appear here."
                                 },
@@ -466,10 +413,8 @@ private fun RecentQueueRow(
     isPreviewing: Boolean,
     previewPlayer: Player?,
     previewState: PreviewState,
-    showMarkDone: Boolean,
     onClick: () -> Unit,
     onInspect: () -> Unit,
-    onMarkDone: () -> Unit,
     onEnsureThumbnail: () -> Unit,
     onStartPreview: () -> Unit,
     onStopPreview: () -> Unit,
@@ -658,31 +603,16 @@ private fun RecentQueueRow(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (showMarkDone) {
-                    IconButton(
-                        onClick = onMarkDone,
-                        modifier = Modifier.size(32.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Check,
-                            contentDescription = "Mark finished",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(17.dp),
-                        )
-                    }
-                }
-                IconButton(
-                    onClick = onInspect,
-                    modifier = Modifier.size(32.dp),
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.MoreVert,
-                        contentDescription = "Video options",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(17.dp),
-                    )
-                }
+            IconButton(
+                onClick = onInspect,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = "Video options",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(17.dp),
+                )
             }
         }
     }

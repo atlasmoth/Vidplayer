@@ -975,7 +975,6 @@ fun LibraryScreen(
 
         RecentlyWatchedSidebar(
             open = showRecentlyWatchedSidebar,
-            continueWatching = state.continueWatching,
             recentlyWatched = state.recentlyWatched,
             progressMap = state.progressMap,
             previewState = state.previewState,
@@ -984,7 +983,6 @@ fun LibraryScreen(
             isCompactScreen = metrics.formFactor == FormFactor.COMPACT,
             onSelectVideo = { video -> onOpenVideo(video, null) },
             onInspectVideo = viewModel::onInspectVideo,
-            onClearProgress = viewModel::onClearVideoProgress,
             onEnsureThumbnail = viewModel::ensureThumbnail,
             onStartPreview = viewModel::startPreview,
             onStopPreview = viewModel::stopPreview,
@@ -1308,55 +1306,23 @@ private fun ContinueWatchingShelf(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .clickable(onClick = onOpenQueue)
-                .padding(vertical = 4.dp),
+                .padding(horizontal = 2.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Continue watching",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface,
-                )
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ) {
-                    Text(
-                        text = videos.size.toString(),
-                        style = MaterialTheme.typography.labelMedium,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                    )
-                }
-            }
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                contentColor = MaterialTheme.colorScheme.primary,
-            ) {
-                Row(
-                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "Recent queue",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Icon(
-                        imageVector = Icons.Rounded.ChevronRight,
-                        contentDescription = "Open recently watched queue",
-                        modifier = Modifier.size(16.dp),
-                    )
-                }
-            }
+            Text(
+                text = "Continue watching",
+                style = MaterialTheme.typography.titleLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+            )
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "Open recently watched queue",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(24.dp),
+            )
         }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
