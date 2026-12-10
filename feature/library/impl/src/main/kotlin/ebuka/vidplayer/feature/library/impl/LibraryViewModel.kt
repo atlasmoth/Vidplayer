@@ -59,6 +59,7 @@ data class LibraryUiState(
     val currentFolderPath: String = "",
     val subfolders: List<FolderEntry> = emptyList(),
     val continueWatching: List<VideoItem> = emptyList(),
+    val recentlyWatched: List<VideoItem> = emptyList(),
     val playlists: List<PlaylistItem> = emptyList(),
     val selectedPlaylist: PlaylistItem? = null,
     val videos: List<VideoItem> = emptyList(),
@@ -194,16 +195,18 @@ class LibraryViewModel(
     )
 
     private val secondaryDataFlow = combine(
-        libraryRepository.observeContinueWatching(20),
+        libraryRepository.observeContinueWatching(60),
+        libraryRepository.observeRecentlyWatched(120),
         libraryRepository.observePlaylists(),
         localOverlay,
         previewController.state,
-    ) { continueWatching, playlists, overlay, preview ->
-        SecondaryLibraryData(continueWatching, playlists, overlay, preview)
+    ) { continueWatching, recentlyWatched, playlists, overlay, preview ->
+        SecondaryLibraryData(continueWatching, recentlyWatched, playlists, overlay, preview)
     }
 
     private data class SecondaryLibraryData(
         val continueWatching: List<VideoItem>,
+        val recentlyWatched: List<VideoItem>,
         val playlists: List<PlaylistItem>,
         val overlay: LibraryLocalOverlay,
         val preview: PreviewState,
@@ -303,6 +306,12 @@ class LibraryViewModel(
                 if (resolvedActiveId != null) list.filter { it.sourceId == resolvedActiveId } else list
             }
 
+        val visibleRecentlyWatched = secondary.recentlyWatched
+            .filter { it.sourceId !in lockedSourceIds }
+            .let { list ->
+                if (resolvedActiveId != null) list.filter { it.sourceId == resolvedActiveId } else list
+            }
+
         val folderPath = secondary.overlay.currentFolderPath
         val (subfolders, displayedVideos) = if (
             prefs.libraryViewMode == LibraryViewMode.FOLDERS &&
@@ -330,6 +339,7 @@ class LibraryViewModel(
             currentFolderPath = folderPath,
             subfolders = subfolders,
             continueWatching = visibleContinueWatching,
+            recentlyWatched = visibleRecentlyWatched,
             playlists = secondary.playlists,
             selectedPlaylist = selectedPlaylist,
             videos = displayedVideos,
@@ -865,6 +875,12 @@ class LibraryViewModel(
     fun endPreviewScrub() = previewController.endScrub()
 
     fun stopPreview() = previewController.stopPreview()
+
+    fun onClearVideoProgress(videoId: String) {
+        viewModelScope.launch {
+            libraryRepository.clearProgress(videoId)
+        }
+    }
 
     private suspend fun syncSourceInternal(sourceId: String) {
         localOverlay.update { it.copy(isSyncing = true) }

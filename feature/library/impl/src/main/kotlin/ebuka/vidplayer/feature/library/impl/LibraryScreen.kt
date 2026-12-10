@@ -185,6 +185,7 @@ fun LibraryScreen(
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var showSmartSearchSheet by remember { mutableStateOf(false) }
+    var showRecentlyWatchedSidebar by remember { mutableStateOf(false) }
 
     val useNavigationRail = metrics.formFactor != FormFactor.COMPACT
     val railState = rememberWideNavigationRailState(initialValue = WideNavigationRailValue.Collapsed)
@@ -264,8 +265,14 @@ fun LibraryScreen(
         onDispose { viewModel.stopPreview() }
     }
 
-    BackHandler(enabled = state.visualQueryLabel != null || state.currentFolderPath.isNotEmpty() || state.selectedPlaylist != null) {
+    BackHandler(
+        enabled = showRecentlyWatchedSidebar ||
+            state.visualQueryLabel != null ||
+            state.currentFolderPath.isNotEmpty() ||
+            state.selectedPlaylist != null,
+    ) {
         when {
+            showRecentlyWatchedSidebar -> showRecentlyWatchedSidebar = false
             state.visualQueryLabel != null -> viewModel.onClearVisualQuery()
             state.selectedPlaylist != null -> viewModel.onClosePlaylist()
             state.currentFolderPath.isNotEmpty() -> viewModel.onNavigateUpFolder()
@@ -275,6 +282,7 @@ fun LibraryScreen(
     val visualSearchReady = state.visualModelState.status == VisualModelStatus.READY
     val visualBusy = state.visualModelState.status == VisualModelStatus.DOWNLOADING || state.visualIndexProgress.isRunning
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Row(
         modifier = Modifier
             .fillMaxSize()
@@ -693,6 +701,7 @@ fun LibraryScreen(
                                             ContinueWatchingShelf(
                                                 videos = state.continueWatching,
                                                 progressMap = state.progressMap,
+                                                onOpenQueue = { showRecentlyWatchedSidebar = true },
                                                 onOpenVideo = { video ->
                                                     viewModel.stopPreview()
                                                     onOpenVideo(video, null)
@@ -861,6 +870,7 @@ fun LibraryScreen(
                                             ContinueWatchingShelf(
                                                 videos = state.continueWatching,
                                                 progressMap = state.progressMap,
+                                                onOpenQueue = { showRecentlyWatchedSidebar = true },
                                                 onOpenVideo = { video ->
                                                     viewModel.stopPreview()
                                                     onOpenVideo(video, null)
@@ -961,6 +971,25 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+
+        RecentlyWatchedSidebar(
+            open = showRecentlyWatchedSidebar,
+            continueWatching = state.continueWatching,
+            recentlyWatched = state.recentlyWatched,
+            progressMap = state.progressMap,
+            previewState = state.previewState,
+            previewPlayer = viewModel.previewPlayer,
+            sidebarWidth = metrics.queueSidebarWidth,
+            isCompactScreen = metrics.formFactor == FormFactor.COMPACT,
+            onSelectVideo = { video -> onOpenVideo(video, null) },
+            onInspectVideo = viewModel::onInspectVideo,
+            onClearProgress = viewModel::onClearVideoProgress,
+            onEnsureThumbnail = viewModel::ensureThumbnail,
+            onStartPreview = viewModel::startPreview,
+            onStopPreview = viewModel::stopPreview,
+            onClose = { showRecentlyWatchedSidebar = false },
+        )
     }
 
     val inspected = state.inspectedVideo
@@ -1266,6 +1295,7 @@ private fun FolderListRow(
 private fun ContinueWatchingShelf(
     videos: List<VideoItem>,
     progressMap: Map<String, ebuka.vidplayer.core.model.PlaybackProgress>,
+    onOpenQueue: () -> Unit,
     onOpenVideo: (VideoItem) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
 ) {
@@ -1276,7 +1306,58 @@ private fun ContinueWatchingShelf(
             .padding(bottom = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SectionHeadingRow(title = "Continue watching", count = videos.size)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(onClick = onOpenQueue)
+                .padding(vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Continue watching",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Text(
+                        text = videos.size.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+            }
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                contentColor = MaterialTheme.colorScheme.primary,
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Text(
+                        text = "Recent queue",
+                        style = MaterialTheme.typography.labelMedium,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.ChevronRight,
+                        contentDescription = "Open recently watched queue",
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
         LazyRow(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
