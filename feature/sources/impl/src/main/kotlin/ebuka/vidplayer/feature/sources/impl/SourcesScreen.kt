@@ -556,7 +556,7 @@ private fun AddSourceActionsCard(
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = null,
     ) {
         Column(
             modifier = Modifier
@@ -723,7 +723,7 @@ private fun SavedSourcesSection(
             Surface(
                 shape = MaterialTheme.shapes.large,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                border = null,
             ) {
                 Text(
                     text = "No folders added yet. Tap \"Downloads\", \"Device folders\", or \"USB / SD picker\" above to get started.",
@@ -997,7 +997,7 @@ private fun PreferencesSection(
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = null,
     ) {
         Column(
             modifier = Modifier
@@ -1516,7 +1516,7 @@ private fun StorageAndBackupCard(
     Surface(
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        border = null,
     ) {
         Column(
             modifier = Modifier
@@ -1626,7 +1626,7 @@ private fun StorageAnalyzerSheet(
                     Surface(
                         shape = MaterialTheme.shapes.large,
                         color = MaterialTheme.colorScheme.surfaceContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = null,
                     ) {
                         Row(
                             modifier = Modifier
@@ -1697,7 +1697,7 @@ private fun StorageAnalyzerSheet(
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = null,
                         ) {
                             Column(
                                 modifier = Modifier
@@ -1747,7 +1747,7 @@ private fun StorageAnalyzerSheet(
                         Surface(
                             shape = MaterialTheme.shapes.medium,
                             color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                            border = null,
                         ) {
                             Row(
                                 modifier = Modifier
