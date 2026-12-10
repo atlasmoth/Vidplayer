@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -1172,8 +1173,16 @@ private fun VideoStage(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        FilledTonalIconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Surface(
+                            onClick = onBack,
+                            shape = CircleShape,
+                            color = Color(0xCC16161B),
+                            contentColor = Color.White,
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                            }
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1199,30 +1208,48 @@ private fun VideoStage(
                                 )
                             }
                         }
-                        FilledTonalIconButton(onClick = onOpenCast) {
-                            Icon(
-                                imageVector = if (state.isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
-                                contentDescription = "Cast",
-                                tint = if (state.isCasting) MaterialTheme.colorScheme.primary else Color.Unspecified,
-                            )
-                        }
-                        FilledTonalIconButton(onClick = onMinimizeToMiniPlayer) {
-                            Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Mini player")
-                        }
-                        FilledTonalIconButton(onClick = onEnterPip) {
-                            Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP")
-                        }
-                        FilledIconToggleButton(
-                            checked = state.queueOpen,
-                            onCheckedChange = { viewModel.toggleQueue() },
+                        Surface(
+                            shape = CircleShape,
+                            color = Color(0xCC16161B),
+                            contentColor = Color.White,
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Queue")
-                        }
-                        FilledTonalIconButton(onClick = viewModel::toggleDisplayMode) {
-                            Icon(
-                                imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                contentDescription = if (isFullscreen) "Switch to Theater mode" else "Switch to Fullscreen",
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            ) {
+                                IconButton(onClick = onOpenCast) {
+                                    Icon(
+                                        imageVector = if (state.isCasting) Icons.Rounded.CastConnected else Icons.Rounded.Cast,
+                                        contentDescription = "Cast",
+                                        tint = if (state.isCasting) MaterialTheme.colorScheme.primary else Color.White,
+                                    )
+                                }
+                                IconButton(onClick = onMinimizeToMiniPlayer) {
+                                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Mini player")
+                                }
+                                IconButton(onClick = onEnterPip) {
+                                    Icon(Icons.Rounded.PictureInPictureAlt, contentDescription = "PiP")
+                                }
+                                FilledIconToggleButton(
+                                    checked = state.queueOpen,
+                                    onCheckedChange = { viewModel.toggleQueue() },
+                                    colors = IconButtonDefaults.filledIconToggleButtonColors(
+                                        containerColor = Color.Transparent,
+                                        contentColor = Color.White,
+                                        checkedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        checkedContentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    ),
+                                ) {
+                                    Icon(Icons.AutoMirrored.Rounded.QueueMusic, contentDescription = "Queue")
+                                }
+                                IconButton(onClick = viewModel::toggleDisplayMode) {
+                                    Icon(
+                                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                                        contentDescription = if (isFullscreen) "Switch to Theater mode" else "Switch to Fullscreen",
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1471,7 +1498,7 @@ private fun VideoStage(
                         HorizontalFloatingToolbar(
                             expanded = true,
                             colors = FloatingToolbarDefaults.standardFloatingToolbarColors(
-                                toolbarContainerColor = Color(0xCC121C26),
+                                toolbarContainerColor = Color(0xDC16161B),
                                 toolbarContentColor = Color.White,
                             ),
                             leadingContent = {
@@ -1557,10 +1584,17 @@ private fun VideoStage(
                                 }
                             },
                         ) {
+                            val playCorner by animateDpAsState(
+                                targetValue = if (state.isPlaying) 15.dp else 28.dp,
+                                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                                label = "playMorphCorner",
+                            )
                             FilledIconButton(
                                 onClick = { viewModel.togglePlayPause() },
-                                modifier = Modifier.width(56.dp),
-                                shape = if (state.isPlaying) RoundedCornerShape(16.dp) else CircleShape,
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .height(48.dp),
+                                shape = RoundedCornerShape(playCorner),
                                 colors = IconButtonDefaults.filledIconButtonColors(
                                     containerColor = MaterialTheme.colorScheme.primary,
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -1569,6 +1603,7 @@ private fun VideoStage(
                                 Icon(
                                     imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                     contentDescription = if (state.isPlaying) "Pause" else "Play",
+                                    modifier = Modifier.size(26.dp),
                                 )
                             }
                         }

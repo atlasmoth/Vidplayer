@@ -178,7 +178,7 @@ fun TrackSelectorSheet(
         sheetState = sheetState,
         sheetMaxWidth = 560.dp,
         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
     ) {
         LazyColumn(
             modifier = Modifier
@@ -352,7 +352,6 @@ fun TrackSelectorSheet(
                 Surface(
                     shape = MaterialTheme.shapes.large,
                     color = MaterialTheme.colorScheme.surfaceContainer,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                 ) {
                     Column(
                         modifier = Modifier

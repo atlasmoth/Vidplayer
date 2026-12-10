@@ -152,10 +152,9 @@ fun ModalExpressiveQueueSidebar(
                             },
                         )
                     },
-                shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
+                shape = RoundedCornerShape(topStart = 32.dp, bottomStart = 32.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                tonalElevation = 6.dp,
+                tonalElevation = 4.dp,
             ) {
                 QueueSidebarContent(
                     activeVideo = activeVideo,
@@ -223,11 +222,9 @@ fun DockedExpressiveQueueSidebar(
                     },
                 )
             },
-        shape = MaterialTheme.shapes.extraLarge,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 6.dp,
-        shadowElevation = 8.dp,
+        shape = RoundedCornerShape(30.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.96f),
+        shadowElevation = 14.dp,
     ) {
         QueueSidebarContent(
             activeVideo = activeVideo,
@@ -293,20 +290,15 @@ private fun QueueSidebarContent(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "QUEUE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Text(
                     text = "Up next",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
                     text = if (isFiltered) {
                         "${queueVideos.size} ${if (queueVideos.size == 1) "match" else "matches"}"
                     } else {
-                        "${queueVideos.size} videos"
+                        "${queueVideos.size} videos in queue"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -334,11 +326,10 @@ private fun QueueSidebarContent(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 4.dp)
-                .height(42.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .height(46.dp),
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainer,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
         ) {
             Row(
                 modifier = Modifier
@@ -540,13 +531,12 @@ private fun QueueVideoRow(
     }
 
     val containerColor = when {
-        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+        isActive -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
         isPreviewing -> MaterialTheme.colorScheme.surfaceContainerHigh
         else -> Color.Transparent
     }
     val border = when {
-        isActive -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
-        isPreviewing -> BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+        isPreviewing -> BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
         else -> null
     }
 
