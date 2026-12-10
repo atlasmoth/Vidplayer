@@ -7,6 +7,10 @@ import ebuka.vidplayer.core.search.PlaybackYieldSignal
 import ebuka.vidplayer.core.search.VectorIndexStore
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
 import ebuka.vidplayer.core.search.VisualModelManager
+import ebuka.vidplayer.core.search.speech.AiDubController
+import ebuka.vidplayer.core.search.speech.OfflineSubtitleGenerator
+import ebuka.vidplayer.core.search.speech.SpeechModelManager
+import ebuka.vidplayer.core.search.work.SpeechPackDownloadWorker
 import ebuka.vidplayer.core.search.work.VisualIndexWorker
 import ebuka.vidplayer.core.search.work.VisualModelDownloadWorker
 import org.koin.android.ext.koin.androidContext
@@ -24,6 +28,7 @@ val searchModule = module {
         VisualIndexCoordinator(
             context = androidContext(),
             videoDao = get(),
+            libraryRepository = get(),
             preferencesRepository = get(),
             modelManager = get(),
             embeddingClient = get(),
@@ -32,6 +37,11 @@ val searchModule = module {
         )
     }
 
+    single { SpeechModelManager(androidContext(), get()) }
+    single { OfflineSubtitleGenerator(androidContext(), get(), get(), get(), get()) }
+    single { AiDubController(get()) }
+
     workerOf(::VisualModelDownloadWorker)
     workerOf(::VisualIndexWorker)
+    workerOf(::SpeechPackDownloadWorker)
 }

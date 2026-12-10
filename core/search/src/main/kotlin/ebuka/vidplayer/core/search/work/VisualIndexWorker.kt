@@ -1,6 +1,9 @@
 package ebuka.vidplayer.core.search.work
 
 import android.content.Context
+import android.os.BatteryManager
+import android.os.Build
+import android.os.PowerManager
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
@@ -124,13 +127,18 @@ class VisualIndexWorker(
             }
 
             if (stage2Pending.isNotEmpty()) {
-                val initialDeepDone = allVideos.size - stage2Pending.size
-                runStage2PipelinedDeepPass(
-                    pending = stage2Pending,
-                    density = density,
-                    initialCompleted = initialDeepDone,
-                    totalVideos = allVideos.size,
-                )
+                val deferStage2 = prefs.visualIndexStage2ChargingOnly && !forceReindex && !isDeviceCharging()
+                if (deferStage2) {
+                    coordinator.scheduleStage2OnCharger()
+                } else {
+                    val initialDeepDone = allVideos.size - stage2Pending.size
+                    runStage2PipelinedDeepPass(
+                        pending = stage2Pending,
+                        density = density,
+                        initialCompleted = initialDeepDone,
+                        totalVideos = allVideos.size,
+                    )
+                }
             }
 
             coordinator.markWorkerFinished()
@@ -268,15 +276,29 @@ class VisualIndexWorker(
 
         val decodedChannel = Channel<DecodedVideoFrames>(capacity = PIPELINE_BUFFER_CAPACITY)
 
+        val decoderGate = kotlinx.coroutines.sync.Semaphore(1)
         val producers = List(DECODER_WORKERS) {
             launch(Dispatchers.IO) {
                 for (video in workQueue) {
                     if (isStopped) throw CancellationException()
-                    while (playbackYieldSignal.isMainPlayerActive.value || playbackYieldSignal.isSearchQueryActive.value) {
+                    while (
+                        playbackYieldSignal.isMainPlayerActive.value ||
+                        playbackYieldSignal.isSearchQueryActive.value ||
+                        currentThermalStatus() >= THERMAL_SEVERE
+                    ) {
                         if (isStopped) throw CancellationException()
-                        delay(300L)
+                        delay(if (currentThermalStatus() >= THERMAL_SEVERE) 4_000L else 300L)
                     }
-                    val frames = keyframeSampler.extractFramesToJpegBytes(video, density)
+                    val frames = if (currentThermalStatus() >= THERMAL_MODERATE) {
+                        decoderGate.acquire()
+                        try {
+                            keyframeSampler.extractFramesToJpegBytes(video, density)
+                        } finally {
+                            decoderGate.release()
+                        }
+                    } else {
+                        keyframeSampler.extractFramesToJpegBytes(video, density)
+                    }
                     decodedChannel.send(DecodedVideoFrames(video = video, frames = frames))
                 }
             }
@@ -353,6 +375,9 @@ class VisualIndexWorker(
                     currentTitle = video.title,
                     pausedForPlayback = false,
                 )
+                if (currentThermalStatus() >= THERMAL_MODERATE) {
+                    delay(THERMAL_MODERATE_BREATH_MS)
+                }
             }
             closer.join()
         } finally {
@@ -371,24 +396,47 @@ class VisualIndexWorker(
     ) {
         val label = "$stageLabel · $currentTitle"
         var notifiedPaused = false
-        while (playbackYieldSignal.isMainPlayerActive.value || playbackYieldSignal.isSearchQueryActive.value) {
+        while (
+            playbackYieldSignal.isMainPlayerActive.value ||
+            playbackYieldSignal.isSearchQueryActive.value ||
+            currentThermalStatus() >= THERMAL_SEVERE
+        ) {
             if (isStopped) throw CancellationException()
-            if (playbackYieldSignal.isMainPlayerActive.value) {
-                coordinator.markPausedForPlayback(true, label)
-                if (!notifiedPaused) {
-                    notifiedPaused = true
-                    promoteForeground(
-                        stageLabel = stageLabel,
-                        completed = completed,
-                        total = total,
-                        currentTitle = currentTitle,
-                        pausedForPlayback = true,
-                        force = true,
-                    )
+            val thermalHot = currentThermalStatus() >= THERMAL_SEVERE
+            when {
+                playbackYieldSignal.isMainPlayerActive.value -> {
+                    coordinator.markPausedForPlayback(true, label)
+                    if (!notifiedPaused) {
+                        notifiedPaused = true
+                        promoteForeground(
+                            stageLabel = stageLabel,
+                            completed = completed,
+                            total = total,
+                            currentTitle = currentTitle,
+                            pausedForPlayback = true,
+                            force = true,
+                        )
+                    }
+                    delay(1_200L)
                 }
-                delay(1_200L)
-            } else {
-                delay(250L)
+                thermalHot -> {
+                    coordinator.markPausedForPlayback(true, "Cooling down · $currentTitle")
+                    if (!notifiedPaused) {
+                        notifiedPaused = true
+                        promoteForeground(
+                            stageLabel = "Cooling down",
+                            completed = completed,
+                            total = total,
+                            currentTitle = "Pausing briefly so device stays cool",
+                            pausedForPlayback = false,
+                            force = true,
+                        )
+                    }
+                    delay(THERMAL_COOLDOWN_POLL_MS)
+                }
+                else -> {
+                    delay(250L)
+                }
             }
         }
         coordinator.markPausedForPlayback(false, label)
@@ -430,14 +478,29 @@ class VisualIndexWorker(
         }
     }
 
+    private fun currentThermalStatus(): Int {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return 0
+        val pm = applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return 0
+        return runCatching { pm.currentThermalStatus }.getOrDefault(0)
+    }
+
+    private fun isDeviceCharging(): Boolean {
+        val bm = applicationContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager ?: return false
+        return runCatching { bm.isCharging }.getOrDefault(false)
+    }
+
     companion object {
         const val WORK_NAME = "vidplayer_visual_index"
         const val KEY_FORCE_REINDEX = "force_reindex"
         private const val DEDUP_COSINE_THRESHOLD = 0.94f
         private const val STAGE1_BATCH_SIZE = 8
-        private const val DECODER_WORKERS = 3
+        private const val DECODER_WORKERS = 2
         private const val PIPELINE_BUFFER_CAPACITY = 4
         private const val FOREGROUND_UPDATE_INTERVAL_MS = 600L
+        private const val THERMAL_MODERATE = PowerManager.THERMAL_STATUS_MODERATE
+        private const val THERMAL_SEVERE = PowerManager.THERMAL_STATUS_SEVERE
+        private const val THERMAL_MODERATE_BREATH_MS = 450L
+        private const val THERMAL_COOLDOWN_POLL_MS = 8_000L
         private val activeIndexMutex = Mutex()
     }
 }

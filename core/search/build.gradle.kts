@@ -15,6 +15,8 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.okhttp)
     implementation(libs.google.litertlm)
+    implementation(libs.commons.compress)
+    implementation(projects.thirdparty.sherpaOnnx)
 
     implementation(platform(libs.koin.bom))
     implementation(libs.koin.android)

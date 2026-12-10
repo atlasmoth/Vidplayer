@@ -2,6 +2,7 @@ package ebuka.vidplayer.core.search
 
 import ebuka.vidplayer.core.data.local.vector.VideoVectorEntity
 import ebuka.vidplayer.core.data.local.vector.VideoVectorEntity_
+import ebuka.vidplayer.core.model.ChapterMarker
 import ebuka.vidplayer.core.model.VisualSearchHit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -98,6 +99,13 @@ class VectorIndexStore(
                     box.put(entities)
                 }
             }
+            refreshStats()
+        }
+
+    suspend fun appendVideoVectors(entities: List<VideoVectorEntity>) =
+        withContext(Dispatchers.IO) {
+            if (entities.isEmpty()) return@withContext
+            storeProvider.vectorBox().put(entities)
             refreshStats()
         }
 
@@ -260,5 +268,139 @@ class VectorIndexStore(
             }
         }
         VectorMath.l2Normalize(sum)
+    }
+
+    suspend fun extractVisualSceneChapters(
+        videoId: String,
+        durationMs: Long,
+    ): List<ChapterMarker> = withContext(Dispatchers.IO) {
+        val box = storeProvider.vectorBox()
+        val keyframes = box.query(
+            VideoVectorEntity_.videoId.equal(videoId)
+                .and(VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION))
+                .and(VideoVectorEntity_.timestampMs.greaterOrEqual(0L)),
+        ).build().use { it.find() }
+            .filter { it.embedding != null }
+            .sortedBy { it.timestampMs }
+
+        if (keyframes.size < 2) return@withContext emptyList()
+
+        val boundaries = ArrayList<Long>()
+        boundaries += 0L
+        var prevVec = keyframes.first().embedding!!
+        var lastBoundaryMs = 0L
+
+        for (i in 1 until keyframes.size) {
+            val cur = keyframes[i]
+            val curVec = cur.embedding ?: continue
+            val sim = VectorMath.cosineFloat(prevVec, curVec)
+            if (sim < SCENE_CUT_COSINE_THRESHOLD && (cur.timestampMs - lastBoundaryMs) >= MIN_SCENE_GAP_MS) {
+                boundaries += cur.timestampMs
+                lastBoundaryMs = cur.timestampMs
+            }
+            prevVec = curVec
+        }
+
+        if (boundaries.size < 2) return@withContext emptyList()
+
+        val resolvedDuration = durationMs.coerceAtLeast(keyframes.last().timestampMs)
+        boundaries.mapIndexed { idx, startMs ->
+            val endMs = boundaries.getOrNull(idx + 1) ?: resolvedDuration
+            ChapterMarker(
+                title = "Scene ${idx + 1}",
+                startMs = startMs,
+                endMs = endMs.coerceAtLeast(startMs),
+                isAiGenerated = true,
+            )
+        }
+    }
+
+    suspend fun findPerceptualDuplicateGroups(
+        validVideoIds: Set<String>,
+        minSimilarity: Float = 0.96f,
+    ): List<Pair<List<String>, Float>> = withContext(Dispatchers.IO) {
+        val box = storeProvider.vectorBox()
+        val entities = box.query(
+            VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION),
+        ).build().use { it.find() }
+
+        val byVideo = HashMap<String, MutableList<FloatArray>>()
+        for (entity in entities) {
+            val vid = entity.videoId ?: continue
+            if (vid !in validVideoIds) continue
+            if (entity.timestampMs == VideoVectorEntity.TIMESTAMP_TITLE) continue
+            val vec = entity.embedding ?: continue
+            byVideo.getOrPut(vid) { ArrayList() }.add(vec)
+        }
+        if (byVideo.size < 2) return@withContext emptyList()
+
+        val avgByVideo = HashMap<String, FloatArray>(byVideo.size)
+        for ((vid, vecs) in byVideo) {
+            val sum = FloatArray(VectorMath.EMBEDDING_DIM)
+            for (v in vecs) {
+                val len = minOf(sum.size, v.size)
+                for (i in 0 until len) sum[i] += v[i]
+            }
+            avgByVideo[vid] = VectorMath.l2Normalize(sum)
+        }
+
+        val parent = HashMap<String, String>(avgByVideo.size)
+        fun find(x: String): String {
+            var r = x
+            while (parent[r] != null && parent[r] != r) r = parent[r]!!
+            var cur = x
+            while (cur != r) {
+                val next = parent[cur] ?: break
+                parent[cur] = r
+                cur = next
+            }
+            return r
+        }
+        fun union(a: String, b: String) {
+            val ra = find(a)
+            val rb = find(b)
+            if (ra != rb) parent[ra] = rb
+        }
+
+        val bestPairSim = HashMap<String, Float>()
+        for ((vid, avgVec) in avgByVideo) {
+            val neighbors = box.query(
+                VideoVectorEntity_.embedding.nearestNeighbors(avgVec, 12)
+                    .and(VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION)),
+            ).build().use { it.findWithScores() }
+
+            val seenNeighbors = HashSet<String>()
+            for (scored in neighbors) {
+                val other = scored.get()?.videoId ?: continue
+                if (other == vid || other !in avgByVideo || !seenNeighbors.add(other)) continue
+                val otherAvg = avgByVideo[other] ?: continue
+                val sim = VectorMath.cosineFloat(avgVec, otherAvg)
+                if (sim >= minSimilarity) {
+                    union(vid, other)
+                    val prevA = bestPairSim[vid] ?: 0f
+                    if (sim > prevA) bestPairSim[vid] = sim
+                    val prevB = bestPairSim[other] ?: 0f
+                    if (sim > prevB) bestPairSim[other] = sim
+                }
+            }
+        }
+
+        val clusters = HashMap<String, MutableList<String>>()
+        for (vid in avgByVideo.keys) {
+            clusters.getOrPut(find(vid)) { ArrayList() }.add(vid)
+        }
+
+        clusters.values
+            .filter { it.size >= 2 }
+            .map { ids ->
+                val avgSim = ids.mapNotNull { bestPairSim[it] }.average().toFloat().coerceIn(minSimilarity, 1f)
+                ids to avgSim
+            }
+            .sortedByDescending { it.second }
+    }
+
+    companion object {
+        private const val SCENE_CUT_COSINE_THRESHOLD = 0.78f
+        private const val MIN_SCENE_GAP_MS = 8_000L
     }
 }

@@ -15,6 +15,8 @@ import androidx.work.WorkManager
 import androidx.work.workDataOf
 import ebuka.vidplayer.core.data.local.db.VideoDao
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
+import ebuka.vidplayer.core.data.repository.LibraryRepository
+import ebuka.vidplayer.core.model.ChapterMarker
 import ebuka.vidplayer.core.model.VisualIndexProgress
 import ebuka.vidplayer.core.model.VisualModelState
 import ebuka.vidplayer.core.model.VisualSearchHit
@@ -50,6 +52,7 @@ data class PendingVisualImageUriQuery(
 class VisualIndexCoordinator(
     private val context: Context,
     private val videoDao: VideoDao,
+    private val libraryRepository: LibraryRepository,
     private val preferencesRepository: PreferencesRepository,
     val modelManager: VisualModelManager,
     private val embeddingClient: LiteRtEmbeddingClient,
@@ -127,6 +130,16 @@ class VisualIndexCoordinator(
                         current.copy(isRunning = false, currentVideoTitle = null, pausedForPlayback = false)
                     } else {
                         current
+                    }
+                }
+            }
+        }
+        scope.launch {
+            libraryRepository.newlySyncedVideos.collect { added ->
+                if (added > 0 && modelManager.isModelReady()) {
+                    val prefs = preferencesRepository.preferences.first()
+                    if (prefs.visualSearchEnabled) {
+                        scheduleIndexing(forceReindex = false, ignoreChargingConstraint = false)
                     }
                 }
             }
@@ -221,9 +234,26 @@ class VisualIndexCoordinator(
         }
     }
 
+    fun scheduleStage2OnCharger() {
+        if (!modelManager.isModelReady()) return
+        val constraints = Constraints.Builder()
+            .setRequiresCharging(true)
+            .build()
+        val request = OneTimeWorkRequestBuilder<VisualIndexWorker>()
+            .setConstraints(constraints)
+            .setInputData(workDataOf(VisualIndexWorker.KEY_FORCE_REINDEX to false))
+            .build()
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            STAGE2_CHARGER_WORK_NAME,
+            ExistingWorkPolicy.KEEP,
+            request,
+        )
+    }
+
     fun pauseIndexing() {
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(VisualIndexWorker.WORK_NAME)
+        wm.cancelUniqueWork(STAGE2_CHARGER_WORK_NAME)
         if (modelManager.isModelReady()) {
             wm.cancelUniqueWork(VisualModelDownloadWorker.WORK_NAME)
         }
@@ -290,6 +320,16 @@ class VisualIndexCoordinator(
 
     suspend fun extractFrameForSimilarSearch(uriString: String, positionMs: Long): Bitmap? =
         keyframeSampler.extractSingleFrame(uriString, positionMs)
+
+    suspend fun extractVisualSceneChapters(
+        videoId: String,
+        durationMs: Long,
+    ): List<ChapterMarker> = vectorIndexStore.extractVisualSceneChapters(videoId, durationMs)
+
+    suspend fun findPerceptualDuplicates(
+        validVideoIds: Set<String>,
+        minSimilarity: Float = 0.96f,
+    ): List<Pair<List<String>, Float>> = vectorIndexStore.findPerceptualDuplicateGroups(validVideoIds, minSimilarity)
 
     suspend fun searchByText(
         query: String,
@@ -430,5 +470,6 @@ class VisualIndexCoordinator(
     companion object {
         private const val TEXT_SEARCH_MIN_SCORE = 0.22f
         private const val IMAGE_SEARCH_MIN_SCORE = 0.30f
+        private const val STAGE2_CHARGER_WORK_NAME = "vidplayer_visual_index_stage2_charger"
     }
 }
