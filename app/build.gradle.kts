@@ -67,6 +67,7 @@ dependencies {
     implementation(projects.core.navigation)
     implementation(projects.core.data)
     implementation(projects.core.player)
+    implementation(projects.core.search)
 
     implementation(projects.feature.library.api)
     implementation(projects.feature.library.impl)

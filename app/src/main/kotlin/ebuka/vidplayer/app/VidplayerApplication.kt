@@ -12,6 +12,7 @@ import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.work.WorkScheduler
 import ebuka.vidplayer.core.player.NetworkCredentialStore
 import ebuka.vidplayer.core.player.di.playerCoreModule
+import ebuka.vidplayer.core.search.di.searchModule
 import ebuka.vidplayer.feature.library.impl.di.libraryFeatureModule
 import ebuka.vidplayer.feature.player.impl.di.playerFeatureModule
 import ebuka.vidplayer.feature.sources.impl.di.sourcesFeatureModule
@@ -35,6 +36,7 @@ class VidplayerApplication : Application(), SingletonImageLoader.Factory {
             modules(
                 dataModule,
                 playerCoreModule,
+                searchModule,
                 libraryFeatureModule,
                 playerFeatureModule,
                 sourcesFeatureModule,
