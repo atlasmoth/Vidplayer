@@ -2,8 +2,13 @@ package ebuka.vidplayer.core.player
 
 import android.media.audiofx.LoudnessEnhancer
 import androidx.media3.common.C
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class AudioEnhancerController {
+    private val releaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var enhancer: LoudnessEnhancer? = null
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
     private var currentBoostPercent: Int = 100
@@ -38,12 +43,17 @@ class AudioEnhancerController {
     }
 
     fun release() {
-        try {
-            enhancer?.enabled = false
-            enhancer?.release()
-        } catch (_: Exception) {
-        }
+        val eff = enhancer
         enhancer = null
         attachedSessionId = C.AUDIO_SESSION_ID_UNSET
+        if (eff != null) {
+            releaseScope.launch {
+                try {
+                    eff.enabled = false
+                    eff.release()
+                } catch (_: Exception) {
+                }
+            }
+        }
     }
 }

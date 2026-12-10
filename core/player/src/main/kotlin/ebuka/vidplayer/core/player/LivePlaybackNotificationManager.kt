@@ -15,9 +15,13 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import ebuka.vidplayer.core.model.VideoFormats
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.launch
 
 enum class LivePlaybackCommand {
     TOGGLE_PLAY_PAUSE,
@@ -29,6 +33,7 @@ enum class LivePlaybackCommand {
 
 class LivePlaybackNotificationManager(private val context: Context) {
 
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val notificationManager =
         context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
@@ -194,7 +199,12 @@ class LivePlaybackNotificationManager(private val context: Context) {
     fun cancel() {
         currentVideoId = null
         lastPlayingState = null
-        notificationManager.cancel(NOTIFICATION_ID)
+        ioScope.launch {
+            try {
+                notificationManager.cancel(NOTIFICATION_ID)
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun ensureChannel() {

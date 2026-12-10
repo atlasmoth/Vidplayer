@@ -98,8 +98,10 @@ class PreviewPlayerController(
     }
 
     fun stopPreview() {
+        val hadActive = _state.value.activeVideoId != null || tickJob != null
         tickJob?.cancel()
         tickJob = null
+        if (!hadActive) return
         player?.let { exo ->
             exo.playWhenReady = false
             exo.stop()

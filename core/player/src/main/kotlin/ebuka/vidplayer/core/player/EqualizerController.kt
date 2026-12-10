@@ -6,13 +6,18 @@ import android.os.Build
 import androidx.media3.common.C
 import ebuka.vidplayer.core.model.EqualizerBandState
 import ebuka.vidplayer.core.model.EqualizerPreset
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 class EqualizerController {
 
+    private val releaseScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var equalizer: Equalizer? = null
     private var dynamicsProcessing: DynamicsProcessing? = null
     private var attachedSessionId: Int = C.AUDIO_SESSION_ID_UNSET
@@ -182,20 +187,26 @@ class EqualizerController {
     }
 
     fun release() {
-        try {
-            equalizer?.enabled = false
-            equalizer?.release()
-        } catch (_: Exception) {
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            try {
-                dynamicsProcessing?.enabled = false
-                dynamicsProcessing?.release()
-            } catch (_: Exception) {
-            }
-        }
+        val eq = equalizer
+        val drc = dynamicsProcessing
         equalizer = null
         dynamicsProcessing = null
         attachedSessionId = C.AUDIO_SESSION_ID_UNSET
+        if (eq != null || drc != null) {
+            releaseScope.launch {
+                try {
+                    eq?.enabled = false
+                    eq?.release()
+                } catch (_: Exception) {
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    try {
+                        drc?.enabled = false
+                        drc?.release()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
     }
 }
