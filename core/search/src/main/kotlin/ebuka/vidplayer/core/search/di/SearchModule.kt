@@ -17,7 +17,7 @@ val searchModule = module {
     single { PlaybackYieldSignal() }
     single { ObjectBoxStoreProvider(androidContext()) }
     single { VisualModelManager(androidContext(), get()) }
-    single { LiteRtEmbeddingClient(get()) }
+    single { LiteRtEmbeddingClient(get(), get()) }
     single { VectorIndexStore(get()) }
     single { KeyframeSampler(androidContext()) }
     single {

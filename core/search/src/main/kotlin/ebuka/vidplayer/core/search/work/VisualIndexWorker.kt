@@ -272,9 +272,9 @@ class VisualIndexWorker(
             launch(Dispatchers.IO) {
                 for (video in workQueue) {
                     if (isStopped) throw CancellationException()
-                    while (playbackYieldSignal.isMainPlayerActive.value) {
+                    while (playbackYieldSignal.isMainPlayerActive.value || playbackYieldSignal.isSearchQueryActive.value) {
                         if (isStopped) throw CancellationException()
-                        delay(1_000L)
+                        delay(300L)
                     }
                     val frames = keyframeSampler.extractFramesToJpegBytes(video, density)
                     decodedChannel.send(DecodedVideoFrames(video = video, frames = frames))
@@ -371,21 +371,25 @@ class VisualIndexWorker(
     ) {
         val label = "$stageLabel · $currentTitle"
         var notifiedPaused = false
-        while (playbackYieldSignal.isMainPlayerActive.value) {
+        while (playbackYieldSignal.isMainPlayerActive.value || playbackYieldSignal.isSearchQueryActive.value) {
             if (isStopped) throw CancellationException()
-            coordinator.markPausedForPlayback(true, label)
-            if (!notifiedPaused) {
-                notifiedPaused = true
-                promoteForeground(
-                    stageLabel = stageLabel,
-                    completed = completed,
-                    total = total,
-                    currentTitle = currentTitle,
-                    pausedForPlayback = true,
-                    force = true,
-                )
+            if (playbackYieldSignal.isMainPlayerActive.value) {
+                coordinator.markPausedForPlayback(true, label)
+                if (!notifiedPaused) {
+                    notifiedPaused = true
+                    promoteForeground(
+                        stageLabel = stageLabel,
+                        completed = completed,
+                        total = total,
+                        currentTitle = currentTitle,
+                        pausedForPlayback = true,
+                        force = true,
+                    )
+                }
+                delay(1_200L)
+            } else {
+                delay(250L)
             }
-            delay(1_200L)
         }
         coordinator.markPausedForPlayback(false, label)
         if (notifiedPaused) {

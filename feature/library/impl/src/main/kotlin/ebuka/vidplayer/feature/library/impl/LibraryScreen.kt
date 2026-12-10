@@ -46,6 +46,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.MenuOpen
@@ -185,6 +188,9 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val visualModelState by viewModel.visualModelState.collectAsStateWithLifecycle()
+    val visualIndexProgress by viewModel.visualIndexProgress.collectAsStateWithLifecycle()
+    val promptSmartSearchSheet by viewModel.promptSmartSearchSheet.collectAsStateWithLifecycle()
     val metrics = rememberAdaptiveMetrics()
     val gridState = rememberLazyGridState()
     val listState = rememberLazyListState()
@@ -212,12 +218,19 @@ fun LibraryScreen(
     }
 
     val launchImageSearch: () -> Unit = {
-        if (state.visualModelState.status == VisualModelStatus.READY && state.visualIndexProgress.totalEmbeddings > 0) {
+        if (visualModelState.status == VisualModelStatus.READY && visualIndexProgress.totalEmbeddings > 0) {
             imageSearchPicker.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
             )
         } else {
             showSmartSearchSheet = true
+        }
+    }
+
+    LaunchedEffect(promptSmartSearchSheet) {
+        if (promptSmartSearchSheet) {
+            showSmartSearchSheet = true
+            viewModel.consumePromptSmartSearchSheet()
         }
     }
 
@@ -318,8 +331,8 @@ fun LibraryScreen(
         }
     }
 
-    val visualSearchReady = state.visualModelState.status == VisualModelStatus.READY
-    val visualBusy = state.visualModelState.status == VisualModelStatus.DOWNLOADING || state.visualIndexProgress.isRunning
+    val visualSearchReady = visualModelState.status == VisualModelStatus.READY
+    val visualBusy = visualModelState.status == VisualModelStatus.DOWNLOADING || visualIndexProgress.isRunning
 
     Box(modifier = Modifier.fillMaxSize()) {
     Row(
@@ -478,10 +491,12 @@ fun LibraryScreen(
             topBar = {
                 LibraryTopHeader(
                     state = state,
+                    searchFieldState = viewModel.searchFieldState,
+                    visualSearchReady = visualSearchReady,
+                    visualBusy = visualBusy,
                     formFactor = metrics.formFactor,
                     horizontalPadding = metrics.horizontalPadding,
                     useNavigationRail = useNavigationRail,
-                    onQueryChange = viewModel::onQueryChange,
                     onPickImageSearch = launchImageSearch,
                     onOpenSmartSearch = { showSmartSearchSheet = true },
                     onSelectSource = viewModel::onSelectSource,
@@ -629,7 +644,7 @@ fun LibraryScreen(
                                     icon = Icons.Rounded.ImageSearch,
                                     title = if (state.isVectorSearching) "Searching scenes…" else "No matching scenes",
                                     message = if (state.isVectorSearching) {
-                                        "Comparing embeddings across ${state.visualIndexProgress.totalEmbeddings} indexed keyframes…"
+                                        "Comparing embeddings across ${visualIndexProgress.totalEmbeddings} indexed keyframes…"
                                     } else {
                                         "No indexed videos closely matched \"${state.visualQueryLabel}\"."
                                     },
@@ -641,7 +656,7 @@ fun LibraryScreen(
                                     title = "No matches",
                                     message = "Nothing in this library matches \"${state.query.trim()}\".",
                                     primaryActionLabel = "Clear search",
-                                    onPrimaryAction = { viewModel.onQueryChange("") },
+                                    onPrimaryAction = viewModel::onClearSearch,
                                 )
                                 state.viewMode == LibraryViewMode.FAVORITES -> ExpressiveStatusCard(
                                     icon = Icons.Rounded.Favorite,
@@ -1037,7 +1052,7 @@ fun LibraryScreen(
             playlists = state.playlists,
             activePlaylistId = state.selectedPlaylist?.id,
             onToggleFavorite = { viewModel.onToggleFavorite(inspected) },
-            onFindSimilar = if (state.visualModelState.status == VisualModelStatus.READY && state.visualIndexProgress.totalEmbeddings > 0) {
+            onFindSimilar = if (visualModelState.status == VisualModelStatus.READY && visualIndexProgress.totalEmbeddings > 0) {
                 { viewModel.onFindSimilarVideo(inspected) }
             } else null,
             onAddToPlaylist = { plId, plName -> viewModel.onAddToPlaylist(plId, plName, inspected.id) },
@@ -1053,8 +1068,8 @@ fun LibraryScreen(
 
     if (showSmartSearchSheet) {
         SmartSearchSheet(
-            modelState = state.visualModelState,
-            indexProgress = state.visualIndexProgress,
+            modelState = visualModelState,
+            indexProgress = visualIndexProgress,
             density = state.visualIndexDensity,
             chargingOnly = state.visualIndexChargingOnly,
             onDownloadModel = viewModel::onDownloadVisualModel,
@@ -1189,7 +1204,11 @@ private fun VisualQueryBanner(
                 )
             } else if (!imageUri.isNullOrBlank()) {
                 val model = remember(imageUri) {
-                    if (imageUri.startsWith("content://") || imageUri.startsWith("http")) imageUri else File(imageUri)
+                    if (
+                        imageUri.startsWith("content://") ||
+                        imageUri.startsWith("file://") ||
+                        imageUri.startsWith("http")
+                    ) imageUri else File(imageUri)
                 }
                 AsyncImage(
                     model = model,
@@ -1726,10 +1745,12 @@ private fun PlaylistsOverviewGrid(
 @Composable
 private fun LibraryTopHeader(
     state: LibraryUiState,
+    searchFieldState: TextFieldState,
+    visualSearchReady: Boolean,
+    visualBusy: Boolean,
     formFactor: FormFactor,
     horizontalPadding: Dp,
     useNavigationRail: Boolean,
-    onQueryChange: (String) -> Unit,
     onPickImageSearch: () -> Unit,
     onOpenSmartSearch: () -> Unit,
     onSelectSource: (String?) -> Unit,
@@ -1740,9 +1761,6 @@ private fun LibraryTopHeader(
     onRefresh: () -> Unit,
     onOpenSources: () -> Unit,
 ) {
-    val visualSearchReady = state.visualModelState.status == VisualModelStatus.READY
-    val visualBusy = state.visualModelState.status == VisualModelStatus.DOWNLOADING || state.visualIndexProgress.isRunning
-
     Surface(
         color = MaterialTheme.colorScheme.background,
     ) {
@@ -1772,10 +1790,9 @@ private fun LibraryTopHeader(
                             modifier = Modifier.weight(1f),
                         )
                         ExpressiveSearchField(
-                            query = state.query,
+                            searchFieldState = searchFieldState,
                             isVectorSearching = state.isVectorSearching,
                             visualSearchReady = visualSearchReady,
-                            onQueryChange = onQueryChange,
                             onPickImageSearch = onPickImageSearch,
                             modifier = Modifier.width(340.dp),
                         )
@@ -1858,10 +1875,9 @@ private fun LibraryTopHeader(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 ExpressiveSearchField(
-                                    query = state.query,
+                                    searchFieldState = searchFieldState,
                                     isVectorSearching = state.isVectorSearching,
                                     visualSearchReady = visualSearchReady,
-                                    onQueryChange = onQueryChange,
                                     onPickImageSearch = onPickImageSearch,
                                     modifier = Modifier.weight(1f),
                                 )
@@ -1878,10 +1894,9 @@ private fun LibraryTopHeader(
                             }
                         } else {
                             ExpressiveSearchField(
-                                query = state.query,
+                                searchFieldState = searchFieldState,
                                 isVectorSearching = state.isVectorSearching,
                                 visualSearchReady = visualSearchReady,
-                                onQueryChange = onQueryChange,
                                 onPickImageSearch = onPickImageSearch,
                                 modifier = Modifier.fillMaxWidth(),
                             )
@@ -2104,10 +2119,9 @@ private fun EditorialSourceHeader(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun ExpressiveSearchField(
-    query: String,
+    searchFieldState: TextFieldState,
     isVectorSearching: Boolean,
     visualSearchReady: Boolean,
-    onQueryChange: (String) -> Unit,
     onPickImageSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -2129,36 +2143,41 @@ private fun ExpressiveSearchField(
                 modifier = Modifier.size(19.dp),
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (query.isEmpty()) {
-                    Text(
-                        text = if (visualSearchReady) "Search titles or scenes…" else "Search library…",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
-                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                        color = MaterialTheme.colorScheme.onSurface,
-                    ),
-                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            BasicTextField(
+                state = searchFieldState,
+                lineLimits = TextFieldLineLimits.SingleLine,
+                textStyle = MaterialTheme.typography.bodyMedium.copy(
+                    color = MaterialTheme.colorScheme.onSurface,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                modifier = Modifier.weight(1f),
+                decorator = { innerTextField ->
+                    Box(
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterStart,
+                    ) {
+                        if (searchFieldState.text.isEmpty()) {
+                            Text(
+                                text = if (visualSearchReady) "Search titles or scenes…" else "Search library…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        innerTextField()
+                    }
+                },
+            )
             if (isVectorSearching) {
                 CircularWavyProgressIndicator(
                     modifier = Modifier.size(18.dp),
                     color = MaterialTheme.colorScheme.tertiary,
                 )
             }
-            if (query.isNotEmpty()) {
+            if (searchFieldState.text.isNotEmpty()) {
                 IconButton(
-                    onClick = { onQueryChange("") },
+                    onClick = { searchFieldState.clearText() },
                     modifier = Modifier.size(30.dp),
                 ) {
                     Icon(

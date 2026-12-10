@@ -2,6 +2,9 @@ package ebuka.vidplayer.feature.library.impl
 
 import android.graphics.Bitmap
 import android.net.Uri
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
@@ -37,6 +40,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -74,8 +78,6 @@ data class LibraryUiState(
     val inspectedTechInfo: MediaTechInfo? = null,
     val isInspectingTech: Boolean = false,
     val previewState: PreviewState = PreviewState(),
-    val visualModelState: VisualModelState = VisualModelState(),
-    val visualIndexProgress: VisualIndexProgress = VisualIndexProgress(),
     val visualIndexDensity: VisualIndexDensity = VisualIndexDensity.BALANCED,
     val visualIndexChargingOnly: Boolean = false,
     val isVectorSearching: Boolean = false,
@@ -125,6 +127,13 @@ class LibraryViewModel(
     val vaultManager: BiometricVaultManager,
     private val visualIndexCoordinator: VisualIndexCoordinator,
 ) : ViewModel() {
+
+    val searchFieldState = TextFieldState()
+    val visualModelState: StateFlow<VisualModelState> = visualIndexCoordinator.modelState
+    val visualIndexProgress: StateFlow<VisualIndexProgress> = visualIndexCoordinator.indexProgress
+
+    private val _promptSmartSearchSheet = MutableStateFlow(false)
+    val promptSmartSearchSheet: StateFlow<Boolean> = _promptSmartSearchSheet.asStateFlow()
 
     private val rawQuery = MutableStateFlow("")
     private val localOverlay = MutableStateFlow(LibraryLocalOverlay())
@@ -223,17 +232,13 @@ class LibraryViewModel(
         }
 
     private val visualBundleFlow = combine(
-        visualIndexCoordinator.modelState,
-        visualIndexCoordinator.indexProgress,
         visualSearchRuntime,
         allSourceVideosFlow,
-    ) { modelState, indexProgress, runtime, allSourceVideos ->
-        VisualBundleData(modelState, indexProgress, runtime, allSourceVideos)
+    ) { runtime, allSourceVideos ->
+        VisualBundleData(runtime, allSourceVideos)
     }
 
     private data class VisualBundleData(
-        val modelState: VisualModelState,
-        val indexProgress: VisualIndexProgress,
         val runtime: VisualSearchRuntime,
         val allSourceVideos: List<VideoItem>,
     )
@@ -354,8 +359,6 @@ class LibraryViewModel(
             inspectedTechInfo = secondary.overlay.inspectedTechInfo,
             isInspectingTech = secondary.overlay.isInspectingTech,
             previewState = secondary.preview,
-            visualModelState = visual.modelState,
-            visualIndexProgress = visual.indexProgress,
             visualIndexDensity = prefs.visualIndexDensity,
             visualIndexChargingOnly = prefs.visualIndexChargingOnly,
             isVectorSearching = visualRuntime.isSearching,
@@ -373,6 +376,13 @@ class LibraryViewModel(
 
     init {
         viewModelScope.launch {
+            snapshotFlow { searchFieldState.text.toString() }
+                .distinctUntilChanged()
+                .collect { text ->
+                    onQueryChangedInternal(text)
+                }
+        }
+        viewModelScope.launch {
             visualIndexCoordinator.pendingFrameQuery.collect { pending ->
                 if (pending != null) {
                     val consumed = visualIndexCoordinator.consumePendingFrameQuery() ?: return@collect
@@ -380,6 +390,21 @@ class LibraryViewModel(
                 }
             }
         }
+        viewModelScope.launch {
+            visualIndexCoordinator.pendingImageUriQuery.collect { pending ->
+                if (pending != null) {
+                    val consumed = visualIndexCoordinator.consumePendingImageUriQuery() ?: return@collect
+                    if (uiState.value.viewMode == LibraryViewMode.PLAYLISTS) {
+                        onSetViewMode(LibraryViewMode.ALL)
+                    }
+                    onSearchByImage(consumed.uri, label = consumed.label, openSheetIfNotReady = true)
+                }
+            }
+        }
+    }
+
+    fun consumePromptSmartSearchSheet() {
+        _promptSmartSearchSheet.value = false
     }
 
     private fun buildFolderLevel(
@@ -660,7 +685,11 @@ class LibraryViewModel(
         }
     }
 
-    fun onQueryChange(value: String) {
+    fun onClearSearch() {
+        searchFieldState.clearText()
+    }
+
+    private fun onQueryChangedInternal(value: String) {
         rawQuery.value = value
         if (visualSearchRuntime.value.isExplicitVisualQuery && value.isNotEmpty()) {
             onClearVisualQuery()
@@ -673,10 +702,9 @@ class LibraryViewModel(
             }
             return
         }
-        val currentState = uiState.value
         if (
-            currentState.visualModelState.status != VisualModelStatus.READY ||
-            currentState.visualIndexProgress.totalEmbeddings <= 0
+            visualModelState.value.status != VisualModelStatus.READY ||
+            visualIndexProgress.value.totalEmbeddings <= 0
         ) {
             return
         }
@@ -699,22 +727,29 @@ class LibraryViewModel(
         }
     }
 
-    fun onSearchByImage(uri: Uri) {
-        if (uiState.value.visualModelState.status != VisualModelStatus.READY) {
+    fun onSearchByImage(
+        uri: Uri,
+        label: String = "Photo search",
+        openSheetIfNotReady: Boolean = false,
+    ) {
+        if (visualModelState.value.status != VisualModelStatus.READY) {
             localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
+            if (openSheetIfNotReady) _promptSmartSearchSheet.value = true
             return
         }
-        if (uiState.value.visualIndexProgress.totalEmbeddings <= 0) {
+        if (visualIndexProgress.value.totalEmbeddings <= 0) {
             localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
+            if (openSheetIfNotReady) _promptSmartSearchSheet.value = true
             return
         }
         textVectorSearchJob?.cancel()
         explicitVisualSearchJob?.cancel()
+        searchFieldState.clearText()
         rawQuery.value = ""
         explicitVisualSearchJob = viewModelScope.launch {
             visualSearchRuntime.value = VisualSearchRuntime(
                 isSearching = true,
-                queryLabel = "Photo search",
+                queryLabel = label,
                 queryImageUri = uri.toString(),
                 isExplicitVisualQuery = true,
             )
@@ -730,17 +765,18 @@ class LibraryViewModel(
     }
 
     fun onFindSimilarVideo(video: VideoItem) {
-        if (uiState.value.visualModelState.status != VisualModelStatus.READY) {
+        if (visualModelState.value.status != VisualModelStatus.READY) {
             localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
             return
         }
-        if (uiState.value.visualIndexProgress.totalEmbeddings <= 0) {
+        if (visualIndexProgress.value.totalEmbeddings <= 0) {
             localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
             return
         }
         onCloseInspect()
         textVectorSearchJob?.cancel()
         explicitVisualSearchJob?.cancel()
+        searchFieldState.clearText()
         rawQuery.value = ""
         explicitVisualSearchJob = viewModelScope.launch {
             visualSearchRuntime.value = VisualSearchRuntime(
@@ -764,6 +800,7 @@ class LibraryViewModel(
     private fun runBitmapVisualSearch(label: String, bitmap: Bitmap, excludeVideoId: String?) {
         textVectorSearchJob?.cancel()
         explicitVisualSearchJob?.cancel()
+        searchFieldState.clearText()
         rawQuery.value = ""
         explicitVisualSearchJob = viewModelScope.launch {
             visualSearchRuntime.value = VisualSearchRuntime(

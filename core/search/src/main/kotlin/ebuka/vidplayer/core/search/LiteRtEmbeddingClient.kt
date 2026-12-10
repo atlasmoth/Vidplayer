@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream
 
 class LiteRtEmbeddingClient(
     private val modelManager: VisualModelManager,
+    private val yieldSignal: PlaybackYieldSignal,
 ) {
     private val mutex = Mutex()
     private var engine: EmbeddingEngine? = null
@@ -31,13 +32,15 @@ class LiteRtEmbeddingClient(
     suspend fun embedQueryText(query: String): FloatArray? = withContext(Dispatchers.Default) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return@withContext null
-        mutex.withLock {
-            val eng = ensureEngineLocked() ?: return@withLock null
-            runCatching {
-                val prompt = "task: search result | query: $trimmed"
-                val response = eng.computeEmbedding(listOf(InputData.Text(prompt)), embedOptions)
-                normalizeIfValid(response.embedding)
-            }.getOrNull()
+        yieldSignal.withInteractiveSearch {
+            mutex.withLock {
+                val eng = ensureEngineLocked() ?: return@withLock null
+                runCatching {
+                    val prompt = "task: search result | query: $trimmed"
+                    val response = eng.computeEmbedding(listOf(InputData.Text(prompt)), embedOptions)
+                    normalizeIfValid(response.embedding)
+                }.getOrNull()
+            }
         }
     }
 
@@ -95,12 +98,14 @@ class LiteRtEmbeddingClient(
 
     suspend fun embedImageBytes(jpegBytes: ByteArray): FloatArray? = withContext(Dispatchers.Default) {
         if (jpegBytes.isEmpty()) return@withContext null
-        mutex.withLock {
-            val eng = ensureEngineLocked() ?: return@withLock null
-            runCatching {
-                val response = eng.computeEmbedding(listOf(InputData.Image(jpegBytes)), embedOptions)
-                normalizeIfValid(response.embedding)
-            }.getOrNull()
+        yieldSignal.withInteractiveSearch {
+            mutex.withLock {
+                val eng = ensureEngineLocked() ?: return@withLock null
+                runCatching {
+                    val response = eng.computeEmbedding(listOf(InputData.Image(jpegBytes)), embedOptions)
+                    normalizeIfValid(response.embedding)
+                }.getOrNull()
+            }
         }
     }
 
@@ -256,7 +261,7 @@ class LiteRtEmbeddingClient(
 
     companion object {
         private const val VISION_TOKENS_PER_IMAGE = 70
-        private const val MAX_IMAGE_BATCH_SIZE = 8
+        private const val MAX_IMAGE_BATCH_SIZE = 4
         private const val MAX_TEXT_BATCH_SIZE = 16
     }
 }
