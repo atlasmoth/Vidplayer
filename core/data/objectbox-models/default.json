@@ -1,0 +1,75 @@
+{
+  "_note1": "KEEP THIS FILE! Check it into a version control system (VCS) like git.",
+  "_note2": "ObjectBox manages crucial IDs for your object model. See docs for details.",
+  "_note3": "If you have VCS merge conflicts, you must resolve them according to ObjectBox docs.",
+  "entities": [
+    {
+      "id": "1:5161958356589940480",
+      "lastPropertyId": "8:4101013170946303849",
+      "name": "VideoVectorEntity",
+      "properties": [
+        {
+          "id": "1:6833197439603366314",
+          "name": "id",
+          "type": 6,
+          "flags": 1
+        },
+        {
+          "id": "2:5493880113622331062",
+          "name": "videoId",
+          "indexId": "1:2978778914250125428",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "3:7286441261688889471",
+          "name": "sourceId",
+          "indexId": "2:1575574076637255674",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "4:5339824563470152640",
+          "name": "timestampMs",
+          "type": 6
+        },
+        {
+          "id": "5:879668289111444803",
+          "name": "passLevel",
+          "type": 5
+        },
+        {
+          "id": "6:874816114869892123",
+          "name": "modelVersion",
+          "indexId": "3:6019203251621599143",
+          "type": 9,
+          "flags": 2048
+        },
+        {
+          "id": "7:7228615204942838809",
+          "name": "indexedAtMs",
+          "type": 6
+        },
+        {
+          "id": "8:4101013170946303849",
+          "name": "embedding",
+          "indexId": "4:8482793186134953704",
+          "type": 28,
+          "flags": 8
+        }
+      ],
+      "relations": []
+    }
+  ],
+  "lastEntityId": "1:5161958356589940480",
+  "lastIndexId": "4:8482793186134953704",
+  "lastRelationId": "0:0",
+  "lastSequenceId": "0:0",
+  "modelVersion": 5,
+  "modelVersionParserMinimum": 5,
+  "retiredEntityUids": [],
+  "retiredIndexUids": [],
+  "retiredPropertyUids": [],
+  "retiredRelationUids": [],
+  "version": 1
+}

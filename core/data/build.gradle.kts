@@ -5,6 +5,14 @@ plugins {
 
 android {
     namespace = "ebuka.vidplayer.core.data"
+
+    defaultConfig {
+        javaCompileOptions {
+            annotationProcessorOptions {
+                arguments["objectbox.modelPath"] = "$projectDir/objectbox-models/default.json"
+            }
+        }
+    }
 }
 
 dependencies {
@@ -20,6 +28,10 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+
+    api(libs.objectbox.android)
+    api(libs.objectbox.kotlin)
+    annotationProcessor(libs.objectbox.processor)
 
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.androidx.work.runtime.ktx)

@@ -4,6 +4,8 @@
 -keep class ebuka.vidplayer.core.data.network.** { *; }
 -keep class ebuka.vidplayer.core.data.work.** { *; }
 -keep class ebuka.vidplayer.core.search.work.** { *; }
+-keep class ebuka.vidplayer.core.data.local.vector.** { *; }
+-keep class io.objectbox.** { *; }
 -keep class com.google.ai.edge.litertlm.** { *; }
 -keep class ebuka.vidplayer.feature.**.api.** { *; }
 -keep class androidx.media3.cast.DefaultCastOptionsProvider { *; }
