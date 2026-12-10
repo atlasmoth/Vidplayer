@@ -17,9 +17,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
@@ -391,6 +395,362 @@ private fun OverlayBadge(text: String) {
         Text(
             text = text,
             style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalComposeUiApi::class)
+@Composable
+fun VideoListRow(
+    video: VideoItem,
+    progressFraction: Float,
+    detailed: Boolean,
+    isCompactScreen: Boolean,
+    isPreviewing: Boolean,
+    previewPlayer: Player?,
+    previewState: PreviewState,
+    onOpen: () -> Unit,
+    onInspect: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onRequestThumbnail: () -> Unit,
+    onStartPreview: () -> Unit,
+    onStopPreview: () -> Unit,
+    onBeginPreviewScrub: () -> Unit,
+    onScrubPreview: (Long) -> Unit,
+    onEndPreviewScrub: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val latestIsPreviewing by rememberUpdatedState(isPreviewing)
+    val latestPreviewDuration by rememberUpdatedState(previewState.durationMs)
+    val hue = remember(video.id) { VideoFormats.hueForId(video.id) }
+    val posterGradient = remember(hue) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.hsl(hue, 0.36f, 0.22f),
+                Color.hsl((hue + 48f) % 360f, 0.42f, 0.09f),
+            ),
+        )
+    }
+
+    LaunchedEffect(video.id, video.thumbnailPath) {
+        if (video.thumbnailPath == null) onRequestThumbnail()
+    }
+
+    val borderColor by animateColorAsState(
+        targetValue = if (isPreviewing) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+        },
+        label = "listRowBorder",
+    )
+
+    val thumbWidth = when {
+        detailed && !isCompactScreen -> 200.dp
+        detailed -> 144.dp
+        !isCompactScreen -> 132.dp
+        else -> 112.dp
+    }
+    val rowShape = if (detailed) MaterialTheme.shapes.large else MaterialTheme.shapes.medium
+    val showLiveVideo = isPreviewing && previewPlayer != null && !previewState.hasError
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .pointerInput(video.id) {
+                var hoverJob: Job? = null
+                var hoverActive = false
+                var lastHoverScrubWallMs = 0L
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        when (event.type) {
+                            PointerEventType.Enter -> {
+                                hoverJob?.cancel()
+                                hoverJob = scope.launch {
+                                    delay(180L)
+                                    hoverActive = true
+                                    onStartPreview()
+                                }
+                            }
+                            PointerEventType.Move -> {
+                                if (hoverActive && latestIsPreviewing) {
+                                    val dur = latestPreviewDuration
+                                    val now = System.currentTimeMillis()
+                                    if (dur > 0L && now - lastHoverScrubWallMs >= 95L) {
+                                        val posX = event.changes.firstOrNull()?.position?.x ?: continue
+                                        val ratio = (posX / size.width.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+                                        lastHoverScrubWallMs = now
+                                        onScrubPreview((ratio * dur).toLong())
+                                    }
+                                }
+                            }
+                            PointerEventType.Exit -> {
+                                hoverJob?.cancel()
+                                hoverJob = null
+                                if (hoverActive) {
+                                    hoverActive = false
+                                    onStopPreview()
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            },
+        shape = rowShape,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(if (isPreviewing) 1.5.dp else 1.dp, borderColor),
+        tonalElevation = if (isPreviewing) 4.dp else 1.dp,
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(rowShape)
+                .combinedClickable(
+                    onClick = onOpen,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        if (isPreviewing) onStopPreview() else onStartPreview()
+                    },
+                )
+                .padding(if (detailed) 12.dp else 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(thumbWidth)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(if (detailed) 12.dp else 9.dp))
+                    .background(posterGradient),
+            ) {
+                val thumbModel = remember(video.thumbnailPath) {
+                    val path = video.thumbnailPath ?: return@remember null
+                    if (path.startsWith("http://") || path.startsWith("https://")) path else File(path)
+                }
+                if (thumbModel != null) {
+                    AsyncImage(
+                        model = thumbModel,
+                        contentDescription = video.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (showLiveVideo) {
+                    PlayerSurface(
+                        player = previewPlayer,
+                        surfaceType = SURFACE_TYPE_TEXTURE_VIEW,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    if (detailed) {
+                        val durationMs = previewState.durationMs.coerceAtLeast(1L)
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(Color.Transparent, Color(0xCC000000)),
+                                    ),
+                                )
+                                .padding(horizontal = 4.dp),
+                        ) {
+                            Slider(
+                                value = previewState.positionMs.coerceIn(0L, durationMs).toFloat(),
+                                onValueChange = { target ->
+                                    if (!previewState.isScrubbing) onBeginPreviewScrub()
+                                    onScrubPreview(target.toLong())
+                                },
+                                onValueChangeFinished = onEndPreviewScrub,
+                                valueRange = 0f..durationMs.toFloat(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(22.dp),
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                                    inactiveTrackColor = Color.White.copy(alpha = 0.28f),
+                                ),
+                            )
+                        }
+                    }
+                } else {
+                    if (video.durationMs > 0L) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .padding(5.dp),
+                        ) {
+                            OverlayBadge(text = VideoFormats.formatDurationMs(video.durationMs))
+                        }
+                    }
+                    if (progressFraction > 0f) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .fillMaxWidth()
+                                .height(3.dp)
+                                .background(Color(0x88000000)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(progressFraction)
+                                    .height(3.dp)
+                                    .background(MaterialTheme.colorScheme.primary),
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(if (detailed) 5.dp else 3.dp),
+            ) {
+                Text(
+                    text = video.title,
+                    style = if (detailed) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = if (detailed) 2 else 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+
+                val dateText = remember(video.createdAtMs) { VideoFormats.formatDate(video.createdAtMs) }
+                val sizeText = remember(video.sizeBytes) {
+                    if (video.sizeBytes > 0L) VideoFormats.formatBytes(video.sizeBytes) else ""
+                }
+                val extText = remember(video.extension) { video.extension.uppercase() }
+
+                if (detailed) {
+                    val folderLabel = video.folderPath
+                    if (folderLabel.isNotBlank()) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.Folder,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(
+                                text = folderLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (extText.isNotBlank()) {
+                            DetailMetaPill(text = extText, highlighted = true)
+                        }
+                        if (sizeText.isNotBlank()) {
+                            DetailMetaPill(text = sizeText)
+                        }
+                        if (dateText.isNotBlank()) {
+                            Text(
+                                text = dateText,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+
+                    val viewedText = remember(video.lastViewedAtMs) {
+                        if (video.lastViewedAtMs > 0L) "Watched ${VideoFormats.formatDate(video.lastViewedAtMs)}" else ""
+                    }
+                    if (viewedText.isNotBlank() || progressFraction > 0f) {
+                        val status = buildString {
+                            if (progressFraction > 0f) append("${(progressFraction * 100).toInt()}% watched")
+                            if (progressFraction > 0f && viewedText.isNotBlank()) append(" · ")
+                            if (viewedText.isNotBlank()) append(viewedText)
+                        }
+                        Text(
+                            text = status,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                } else {
+                    val compactMeta = remember(sizeText, extText, dateText) {
+                        listOf(extText, sizeText, dateText).filter { it.isNotBlank() }.joinToString(" · ")
+                    }
+                    if (compactMeta.isNotBlank()) {
+                        Text(
+                            text = compactMeta,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (detailed || video.isFavorite) {
+                    IconButton(
+                        onClick = onToggleFavorite,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (video.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (video.isFavorite) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = onInspect,
+                    modifier = Modifier.size(34.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Video options",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailMetaPill(
+    text: String,
+    highlighted: Boolean = false,
+) {
+    Surface(
+        shape = RoundedCornerShape(6.dp),
+        color = if (highlighted) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            color = if (highlighted) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }

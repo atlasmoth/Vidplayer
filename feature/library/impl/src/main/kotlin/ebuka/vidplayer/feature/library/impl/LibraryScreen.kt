@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
 import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
@@ -59,6 +62,7 @@ import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Lock
@@ -69,6 +73,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.VideoLibrary
+import androidx.compose.material.icons.rounded.ViewAgenda
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -116,8 +121,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import ebuka.vidplayer.core.designsystem.adaptive.FormFactor
 import ebuka.vidplayer.core.designsystem.adaptive.rememberAdaptiveMetrics
+import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyGridScrollbar
+import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyListScrollbar
 import ebuka.vidplayer.core.designsystem.components.ExpressiveStatusCard
 import ebuka.vidplayer.core.model.FolderEntry
+import ebuka.vidplayer.core.model.LibraryLayoutMode
 import ebuka.vidplayer.core.model.LibraryViewMode
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
@@ -140,6 +148,7 @@ fun LibraryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val metrics = rememberAdaptiveMetrics()
     val gridState = rememberLazyGridState()
+    val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
     val context = LocalContext.current
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
@@ -180,8 +189,8 @@ fun LibraryScreen(
         viewModel.consumeActionMessage()
     }
 
-    LaunchedEffect(gridState.isScrollInProgress) {
-        if (gridState.isScrollInProgress && state.previewState.activeVideoId != null) {
+    LaunchedEffect(gridState.isScrollInProgress, listState.isScrollInProgress) {
+        if ((gridState.isScrollInProgress || listState.isScrollInProgress) && state.previewState.activeVideoId != null) {
             viewModel.stopPreview()
         }
     }
@@ -220,6 +229,7 @@ fun LibraryScreen(
                 onQueryChange = viewModel::onQueryChange,
                 onSelectSource = viewModel::onSelectSource,
                 onSetViewMode = viewModel::onSetViewMode,
+                onSetLayoutMode = viewModel::onSetLayoutMode,
                 onPickFolder = { folderPicker.launch(null) },
                 onAddDownloads = addDownloads,
                 onSortFieldChange = viewModel::onSortFieldChange,
@@ -379,153 +389,245 @@ fun LibraryScreen(
                 }
 
                 else -> {
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Adaptive(minSize = metrics.gridMinCardWidth),
-                        modifier = Modifier
-                            .widthIn(max = 1600.dp)
-                            .fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = metrics.horizontalPadding,
-                            end = metrics.horizontalPadding,
-                            top = 12.dp,
-                            bottom = 48.dp,
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
-                        verticalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
-                    ) {
-                        if (activeSourceUnavailable) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Surface(
-                                    shape = MaterialTheme.shapes.large,
-                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+                    if (state.layoutMode == LibraryLayoutMode.GRID) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 1600.dp)
+                                .fillMaxSize(),
+                        ) {
+                            LazyVerticalGrid(
+                                state = gridState,
+                                columns = GridCells.Adaptive(minSize = metrics.gridMinCardWidth),
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding + 10.dp,
+                                    top = 12.dp,
+                                    bottom = 48.dp,
+                                ),
+                                horizontalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
+                                verticalArrangement = Arrangement.spacedBy(metrics.gridSpacing),
+                            ) {
+                                if (activeSourceUnavailable) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        OfflineSourceBanner(onRefresh = viewModel::refresh)
+                                    }
+                                }
+
+                                if (state.selectedPlaylist != null) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        PlaylistHeaderRow(
+                                            name = state.selectedPlaylist!!.name,
+                                            count = state.videos.size,
+                                            onBack = { viewModel.onClosePlaylist() },
+                                        )
+                                    }
+                                }
+
+                                if (state.viewMode == LibraryViewMode.FOLDERS && state.currentFolderPath.isNotEmpty() && state.query.isBlank()) {
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        FolderBreadcrumbBar(
+                                            currentPath = state.currentFolderPath,
+                                            onNavigateRoot = { viewModel.onEnterFolder("") },
+                                            onNavigateTo = viewModel::onEnterFolder,
+                                        )
+                                    }
+                                }
+
+                                if (
+                                    state.viewMode == LibraryViewMode.ALL &&
+                                    state.query.isBlank() &&
+                                    state.continueWatching.isNotEmpty()
                                 ) {
-                                    Row(
+                                    item(span = { GridItemSpan(maxLineSpan) }) {
+                                        ContinueWatchingShelf(
+                                            videos = state.continueWatching,
+                                            progressMap = state.progressMap,
+                                            onOpenVideo = { video ->
+                                                viewModel.stopPreview()
+                                                onOpenVideo(video)
+                                            },
+                                            onEnsureThumbnail = viewModel::ensureThumbnail,
+                                        )
+                                    }
+                                }
+
+                                if (state.subfolders.isNotEmpty()) {
+                                    items(
+                                        items = state.subfolders,
+                                        key = { "folder_${it.path}" },
+                                    ) { folder ->
+                                        FolderGridCard(
+                                            folder = folder,
+                                            onClick = { viewModel.onEnterFolder(folder.path) },
+                                        )
+                                    }
+                                }
+
+                                items(
+                                    items = state.videos,
+                                    key = { it.id },
+                                ) { video ->
+                                    val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
+                                    val isPreviewing = state.previewState.activeVideoId == video.id
+                                    VideoGridCard(
+                                        video = video,
+                                        progressFraction = progress,
+                                        isPreviewing = isPreviewing,
+                                        previewPlayer = if (isPreviewing) viewModel.previewPlayer else null,
+                                        previewState = state.previewState,
+                                        onOpen = {
+                                            viewModel.stopPreview()
+                                            onOpenVideo(video)
+                                        },
+                                        onInspect = { viewModel.onInspectVideo(video) },
+                                        onToggleFavorite = { viewModel.onToggleFavorite(video) },
+                                        onRequestThumbnail = { viewModel.ensureThumbnail(video) },
+                                        onStartPreview = { viewModel.startPreview(video) },
+                                        onStopPreview = viewModel::stopPreview,
+                                        onBeginPreviewScrub = viewModel::beginPreviewScrub,
+                                        onScrubPreview = viewModel::scrubPreview,
+                                        onEndPreviewScrub = viewModel::endPreviewScrub,
+                                    )
+                                }
+
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    Text(
+                                        text = "HOVER WITH S PEN OR LONG-PRESS TO PREVIEW · ${state.videos.size} VIDEOS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Text(
-                                            text = "Source offline — showing cached items",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onErrorContainer,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        IconButton(onClick = viewModel::refresh) {
-                                            Icon(
-                                                Icons.Rounded.Refresh,
-                                                contentDescription = "Retry",
-                                                tint = MaterialTheme.colorScheme.onErrorContainer,
-                                            )
-                                        }
-                                    }
+                                            .padding(top = 18.dp, bottom = 8.dp),
+                                        textAlign = TextAlign.Center,
+                                    )
                                 }
                             }
-                        }
 
-                        if (state.selectedPlaylist != null) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    FilledTonalIconButton(onClick = { viewModel.onClosePlaylist() }) {
-                                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to playlists")
-                                    }
-                                    Column {
-                                        Text(
-                                            text = state.selectedPlaylist!!.name,
-                                            style = MaterialTheme.typography.titleLarge,
-                                        )
-                                        Text(
-                                            text = "${state.videos.size} videos",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                        }
-
-                        if (state.viewMode == LibraryViewMode.FOLDERS && state.currentFolderPath.isNotEmpty() && state.query.isBlank()) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                FolderBreadcrumbBar(
-                                    currentPath = state.currentFolderPath,
-                                    onNavigateRoot = { viewModel.onEnterFolder("") },
-                                    onNavigateTo = viewModel::onEnterFolder,
-                                )
-                            }
-                        }
-
-                        if (
-                            state.viewMode == LibraryViewMode.ALL &&
-                            state.query.isBlank() &&
-                            state.continueWatching.isNotEmpty()
-                        ) {
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                ContinueWatchingShelf(
-                                    videos = state.continueWatching,
-                                    progressMap = state.progressMap,
-                                    onOpenVideo = { video ->
-                                        viewModel.stopPreview()
-                                        onOpenVideo(video)
-                                    },
-                                    onEnsureThumbnail = viewModel::ensureThumbnail,
-                                )
-                            }
-                        }
-
-                        if (state.subfolders.isNotEmpty()) {
-                            items(
-                                items = state.subfolders,
-                                key = { "folder_${it.path}" },
-                            ) { folder ->
-                                FolderGridCard(
-                                    folder = folder,
-                                    onClick = { viewModel.onEnterFolder(folder.path) },
-                                )
-                            }
-                        }
-
-                        items(
-                            items = state.videos,
-                            key = { it.id },
-                        ) { video ->
-                            val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
-                            val isPreviewing = state.previewState.activeVideoId == video.id
-                            VideoGridCard(
-                                video = video,
-                                progressFraction = progress,
-                                isPreviewing = isPreviewing,
-                                previewPlayer = if (isPreviewing) viewModel.previewPlayer else null,
-                                previewState = state.previewState,
-                                onOpen = {
-                                    viewModel.stopPreview()
-                                    onOpenVideo(video)
-                                },
-                                onInspect = { viewModel.onInspectVideo(video) },
-                                onToggleFavorite = { viewModel.onToggleFavorite(video) },
-                                onRequestThumbnail = { viewModel.ensureThumbnail(video) },
-                                onStartPreview = { viewModel.startPreview(video) },
-                                onStopPreview = viewModel::stopPreview,
-                                onBeginPreviewScrub = viewModel::beginPreviewScrub,
-                                onScrubPreview = viewModel::scrubPreview,
-                                onEndPreviewScrub = viewModel::endPreviewScrub,
+                            ExpressiveLazyGridScrollbar(
+                                gridState = gridState,
+                                modifier = Modifier.align(Alignment.CenterEnd),
                             )
                         }
+                    } else {
+                        val detailed = state.layoutMode == LibraryLayoutMode.DETAILED_LIST
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 1280.dp)
+                                .fillMaxSize(),
+                        ) {
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = metrics.horizontalPadding,
+                                    end = metrics.horizontalPadding + 12.dp,
+                                    top = 12.dp,
+                                    bottom = 48.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(if (detailed) 12.dp else 8.dp),
+                            ) {
+                                if (activeSourceUnavailable) {
+                                    item(key = "offline_banner") {
+                                        OfflineSourceBanner(onRefresh = viewModel::refresh)
+                                    }
+                                }
 
-                        item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                text = "HOVER WITH S PEN OR LONG-PRESS TO PREVIEW · ${state.videos.size} VIDEOS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 18.dp, bottom = 8.dp),
-                                textAlign = TextAlign.Center,
+                                if (state.selectedPlaylist != null) {
+                                    item(key = "playlist_header") {
+                                        PlaylistHeaderRow(
+                                            name = state.selectedPlaylist!!.name,
+                                            count = state.videos.size,
+                                            onBack = { viewModel.onClosePlaylist() },
+                                        )
+                                    }
+                                }
+
+                                if (state.viewMode == LibraryViewMode.FOLDERS && state.currentFolderPath.isNotEmpty() && state.query.isBlank()) {
+                                    item(key = "folder_crumbs") {
+                                        FolderBreadcrumbBar(
+                                            currentPath = state.currentFolderPath,
+                                            onNavigateRoot = { viewModel.onEnterFolder("") },
+                                            onNavigateTo = viewModel::onEnterFolder,
+                                        )
+                                    }
+                                }
+
+                                if (
+                                    state.viewMode == LibraryViewMode.ALL &&
+                                    state.query.isBlank() &&
+                                    state.continueWatching.isNotEmpty()
+                                ) {
+                                    item(key = "continue_watching") {
+                                        ContinueWatchingShelf(
+                                            videos = state.continueWatching,
+                                            progressMap = state.progressMap,
+                                            onOpenVideo = { video ->
+                                                viewModel.stopPreview()
+                                                onOpenVideo(video)
+                                            },
+                                            onEnsureThumbnail = viewModel::ensureThumbnail,
+                                        )
+                                    }
+                                }
+
+                                if (state.subfolders.isNotEmpty()) {
+                                    items(
+                                        items = state.subfolders,
+                                        key = { "folder_row_${it.path}" },
+                                    ) { folder ->
+                                        FolderListRow(
+                                            folder = folder,
+                                            onClick = { viewModel.onEnterFolder(folder.path) },
+                                        )
+                                    }
+                                }
+
+                                items(
+                                    items = state.videos,
+                                    key = { it.id },
+                                ) { video ->
+                                    val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
+                                    val isPreviewing = state.previewState.activeVideoId == video.id
+                                    VideoListRow(
+                                        video = video,
+                                        progressFraction = progress,
+                                        detailed = detailed,
+                                        isCompactScreen = metrics.formFactor == FormFactor.COMPACT,
+                                        isPreviewing = isPreviewing,
+                                        previewPlayer = if (isPreviewing) viewModel.previewPlayer else null,
+                                        previewState = state.previewState,
+                                        onOpen = {
+                                            viewModel.stopPreview()
+                                            onOpenVideo(video)
+                                        },
+                                        onInspect = { viewModel.onInspectVideo(video) },
+                                        onToggleFavorite = { viewModel.onToggleFavorite(video) },
+                                        onRequestThumbnail = { viewModel.ensureThumbnail(video) },
+                                        onStartPreview = { viewModel.startPreview(video) },
+                                        onStopPreview = viewModel::stopPreview,
+                                        onBeginPreviewScrub = viewModel::beginPreviewScrub,
+                                        onScrubPreview = viewModel::scrubPreview,
+                                        onEndPreviewScrub = viewModel::endPreviewScrub,
+                                    )
+                                }
+
+                                item(key = "list_footer") {
+                                    Text(
+                                        text = "HOVER WITH S PEN OR LONG-PRESS TO PREVIEW · ${state.videos.size} VIDEOS",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 18.dp, bottom = 8.dp),
+                                        textAlign = TextAlign.Center,
+                                    )
+                                }
+                            }
+
+                            ExpressiveLazyListScrollbar(
+                                listState = listState,
+                                modifier = Modifier.align(Alignment.CenterEnd),
                             )
                         }
                     }
@@ -583,6 +685,113 @@ fun LibraryScreen(
                 TextButton(onClick = { showNewPlaylistDialog = false }) { Text("Cancel") }
             },
         )
+    }
+}
+
+@Composable
+private fun OfflineSourceBanner(onRefresh: () -> Unit) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.4f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Source offline — showing cached items",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onRefresh) {
+                Icon(
+                    Icons.Rounded.Refresh,
+                    contentDescription = "Retry",
+                    tint = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistHeaderRow(
+    name: String,
+    count: Int,
+    onBack: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        FilledTonalIconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back to playlists")
+        }
+        Column {
+            Text(text = name, style = MaterialTheme.typography.titleLarge)
+            Text(
+                text = "$count videos",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun FolderListRow(
+    folder: FolderEntry,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                modifier = Modifier.size(42.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Rounded.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folder.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${folder.videoCount} videos",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                Icons.Rounded.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -935,6 +1144,7 @@ private fun LibraryTopHeader(
     onQueryChange: (String) -> Unit,
     onSelectSource: (String?) -> Unit,
     onSetViewMode: (LibraryViewMode) -> Unit,
+    onSetLayoutMode: (LibraryLayoutMode) -> Unit,
     onPickFolder: () -> Unit,
     onAddDownloads: () -> Unit,
     onSortFieldChange: (SortField) -> Unit,
@@ -1070,22 +1280,76 @@ private fun LibraryTopHeader(
                         modifier = Modifier
                             .widthIn(max = 1600.dp)
                             .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
                             .padding(horizontal = horizontalPadding, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        LibraryViewMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = state.viewMode == mode,
-                                onClick = { onSetViewMode(mode) },
-                                label = { Text(mode.label) },
-                            )
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            LibraryViewMode.entries.forEach { mode ->
+                                FilterChip(
+                                    selected = state.viewMode == mode,
+                                    onClick = { onSetViewMode(mode) },
+                                    label = { Text(mode.label) },
+                                )
+                            }
                         }
+                        Spacer(Modifier.width(10.dp))
+                        LayoutModeSwitcher(
+                            selected = state.layoutMode,
+                            onSelect = onSetLayoutMode,
+                        )
                     }
                 }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+        }
+    }
+}
+
+@Composable
+private fun LayoutModeSwitcher(
+    selected: LibraryLayoutMode,
+    onSelect: (LibraryLayoutMode) -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    ) {
+        Row(
+            modifier = Modifier.padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            LibraryLayoutMode.entries.forEach { mode ->
+                val isSelected = selected == mode
+                val icon = when (mode) {
+                    LibraryLayoutMode.GRID -> Icons.Rounded.GridView
+                    LibraryLayoutMode.LIST -> Icons.AutoMirrored.Rounded.ViewList
+                    LibraryLayoutMode.DETAILED_LIST -> Icons.Rounded.ViewAgenda
+                }
+                Surface(
+                    onClick = { onSelect(mode) },
+                    shape = CircleShape,
+                    color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
+                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = "${mode.label} view",
+                        modifier = Modifier
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .size(18.dp),
+                    )
+                }
+            }
         }
     }
 }

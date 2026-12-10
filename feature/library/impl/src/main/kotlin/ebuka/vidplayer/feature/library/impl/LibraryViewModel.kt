@@ -9,6 +9,7 @@ import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.security.BiometricVaultManager
 import ebuka.vidplayer.core.model.FolderEntry
+import ebuka.vidplayer.core.model.LibraryLayoutMode
 import ebuka.vidplayer.core.model.LibraryViewMode
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaTechInfo
@@ -43,6 +44,7 @@ data class LibraryUiState(
     val isActiveSourceLocked: Boolean = false,
     val isInLockedContext: Boolean = false,
     val viewMode: LibraryViewMode = LibraryViewMode.ALL,
+    val layoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
     val currentFolderPath: String = "",
     val subfolders: List<FolderEntry> = emptyList(),
     val continueWatching: List<VideoItem> = emptyList(),
@@ -225,6 +227,7 @@ class LibraryViewModel(
             isActiveSourceLocked = activeLocked,
             isInLockedContext = inLockedContext,
             viewMode = prefs.libraryViewMode,
+            layoutMode = prefs.libraryLayoutMode,
             currentFolderPath = folderPath,
             subfolders = subfolders,
             continueWatching = visibleContinueWatching,
@@ -325,6 +328,11 @@ class LibraryViewModel(
             localOverlay.update { it.copy(currentFolderPath = "") }
         }
         viewModelScope.launch { preferencesRepository.setLibraryViewMode(mode) }
+    }
+
+    fun onSetLayoutMode(mode: LibraryLayoutMode) {
+        previewController.stopPreview()
+        viewModelScope.launch { preferencesRepository.setLibraryLayoutMode(mode) }
     }
 
     fun onEnterFolder(folderPath: String) {
