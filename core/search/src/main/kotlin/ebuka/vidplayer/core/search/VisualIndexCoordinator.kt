@@ -42,6 +42,11 @@ data class PendingVisualFrameQuery(
     val excludeVideoId: String? = null,
 )
 
+data class PendingVisualImageUriQuery(
+    val uri: Uri,
+    val label: String = "Image search",
+)
+
 class VisualIndexCoordinator(
     private val context: Context,
     private val videoDao: VideoDao,
@@ -64,6 +69,9 @@ class VisualIndexCoordinator(
 
     private val _pendingFrameQuery = MutableStateFlow<PendingVisualFrameQuery?>(null)
     val pendingFrameQuery: StateFlow<PendingVisualFrameQuery?> = _pendingFrameQuery.asStateFlow()
+
+    private val _pendingImageUriQuery = MutableStateFlow<PendingVisualImageUriQuery?>(null)
+    val pendingImageUriQuery: StateFlow<PendingVisualImageUriQuery?> = _pendingImageUriQuery.asStateFlow()
 
     val modelState: StateFlow<VisualModelState> = modelManager.state
 
@@ -243,6 +251,41 @@ class VisualIndexCoordinator(
         val current = _pendingFrameQuery.value
         _pendingFrameQuery.value = null
         return current
+    }
+
+    fun submitExternalImageSearch(uri: Uri, label: String = "Image search") {
+        // Cache a local copy immediately while the caller's temporary read URI grant is active.
+        val cachedUri = cacheExternalImageUri(uri) ?: uri
+        _pendingImageUriQuery.value = PendingVisualImageUriQuery(
+            uri = cachedUri,
+            label = label,
+        )
+    }
+
+    fun consumePendingImageUriQuery(): PendingVisualImageUriQuery? {
+        val current = _pendingImageUriQuery.value
+        _pendingImageUriQuery.value = null
+        return current
+    }
+
+    private fun cacheExternalImageUri(uri: Uri): Uri? {
+        return try {
+            val dir = File(context.cacheDir, "external_image_queries").apply { mkdirs() }
+            dir.listFiles()?.forEach { old ->
+                if (System.currentTimeMillis() - old.lastModified() > 60 * 60 * 1000L) {
+                    old.delete()
+                }
+            }
+            val outFile = File(dir, "query_${System.currentTimeMillis()}.img")
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                outFile.outputStream().use { output ->
+                    input.copyTo(output)
+                }
+            } ?: return null
+            if (outFile.length() > 0L) Uri.fromFile(outFile) else null
+        } catch (_: Exception) {
+            null
+        }
     }
 
     suspend fun extractFrameForSimilarSearch(uriString: String, positionMs: Long): Bitmap? =

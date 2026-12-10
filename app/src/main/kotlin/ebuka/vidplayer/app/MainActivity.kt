@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.SystemBarStyle
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -31,6 +33,8 @@ import ebuka.vidplayer.core.designsystem.theme.VidplayerTheme
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.navigation.Navigator
 import ebuka.vidplayer.core.player.MiniPlayerCoordinator
+import ebuka.vidplayer.core.search.VisualIndexCoordinator
+import ebuka.vidplayer.feature.library.api.LibraryKey
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import org.koin.android.ext.android.inject
 import org.koin.android.scope.AndroidScopeComponent
@@ -47,6 +51,7 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
     private val navigator: Navigator by inject()
     private val preferencesRepository: PreferencesRepository by inject()
     private val miniPlayerCoordinator: MiniPlayerCoordinator by inject()
+    private val visualIndexCoordinator: VisualIndexCoordinator by inject()
 
     private val notificationPermissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -67,7 +72,7 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
         }
 
         if (savedInstanceState == null) {
-            navigator.handleDeepLink(intent)
+            handleIncomingIntent(intent)
         }
 
         setContent {
@@ -120,6 +125,36 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent == null) return
+        val incomingImageUri = extractIncomingImageUri(intent)
+        if (incomingImageUri != null) {
+            navigator.popToRoot(LibraryKey())
+            visualIndexCoordinator.submitExternalImageSearch(incomingImageUri)
+            return
+        }
         navigator.handleDeepLink(intent)
+    }
+
+    private fun extractIncomingImageUri(intent: Intent): Uri? {
+        return when (intent.action) {
+            Intent.ACTION_VIEW -> {
+                val uri = intent.data ?: return null
+                val mime = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+                if (mime?.startsWith("image/") == true) uri else null
+            }
+            Intent.ACTION_SEND -> {
+                val mime = intent.type
+                val uri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+                    ?: return null
+                val resolvedMime = mime ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+                if (resolvedMime?.startsWith("image/") == true) uri else null
+            }
+            else -> null
+        }
     }
 }
