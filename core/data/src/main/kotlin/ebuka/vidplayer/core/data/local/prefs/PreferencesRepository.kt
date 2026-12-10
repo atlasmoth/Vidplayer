@@ -18,6 +18,7 @@ import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
+import ebuka.vidplayer.core.model.VisualIndexDensity
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -65,6 +66,11 @@ class PreferencesRepository(private val context: Context) {
             autoPlayNext = prefs[KEY_AUTO_PLAY_NEXT] ?: true,
             dynamicColor = prefs[KEY_DYNAMIC_COLOR] ?: false,
             seekStepSeconds = (prefs[KEY_SEEK_STEP] ?: 5).coerceIn(3, 30),
+            visualSearchEnabled = prefs[KEY_VISUAL_SEARCH_ENABLED] ?: false,
+            visualIndexDensity = prefs[KEY_VISUAL_INDEX_DENSITY]?.let {
+                runCatching { VisualIndexDensity.valueOf(it) }.getOrNull()
+            } ?: VisualIndexDensity.BALANCED,
+            visualIndexChargingOnly = prefs[KEY_VISUAL_INDEX_CHARGING_ONLY] ?: false,
         )
     }
 
@@ -171,6 +177,18 @@ class PreferencesRepository(private val context: Context) {
         context.preferencesDataStore.edit { it[KEY_SEEK_STEP] = seconds.coerceIn(3, 30) }
     }
 
+    suspend fun setVisualSearchEnabled(enabled: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_VISUAL_SEARCH_ENABLED] = enabled }
+    }
+
+    suspend fun setVisualIndexDensity(density: VisualIndexDensity) {
+        context.preferencesDataStore.edit { it[KEY_VISUAL_INDEX_DENSITY] = density.name }
+    }
+
+    suspend fun setVisualIndexChargingOnly(chargingOnly: Boolean) {
+        context.preferencesDataStore.edit { it[KEY_VISUAL_INDEX_CHARGING_ONLY] = chargingOnly }
+    }
+
     companion object {
         private val KEY_ACTIVE_SOURCE = stringPreferencesKey("active_source_id")
         private val KEY_LIBRARY_VIEW_MODE = stringPreferencesKey("library_view_mode")
@@ -201,5 +219,8 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_AUTO_PLAY_NEXT = booleanPreferencesKey("auto_play_next")
         private val KEY_DYNAMIC_COLOR = booleanPreferencesKey("dynamic_color")
         private val KEY_SEEK_STEP = intPreferencesKey("seek_step_seconds")
+        private val KEY_VISUAL_SEARCH_ENABLED = booleanPreferencesKey("visual_search_enabled")
+        private val KEY_VISUAL_INDEX_DENSITY = stringPreferencesKey("visual_index_density")
+        private val KEY_VISUAL_INDEX_CHARGING_ONLY = booleanPreferencesKey("visual_index_charging_only")
     }
 }

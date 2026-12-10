@@ -51,4 +51,7 @@ data class PlayerPreferences(
     val autoPlayNext: Boolean = true,
     val dynamicColor: Boolean = false,
     val seekStepSeconds: Int = 5,
+    val visualSearchEnabled: Boolean = false,
+    val visualIndexDensity: VisualIndexDensity = VisualIndexDensity.BALANCED,
+    val visualIndexChargingOnly: Boolean = false,
 )

@@ -65,6 +65,7 @@ val dataModule = module {
             VidplayerDatabase::class.java,
             "vidplayer.db",
         )
+            .addMigrations(VidplayerDatabase.MIGRATION_1_2)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
@@ -75,6 +76,7 @@ val dataModule = module {
     single { get<VidplayerDatabase>().playlistDao() }
     single { get<VidplayerDatabase>().bookmarkDao() }
     single { get<VidplayerDatabase>().folderProfileDao() }
+    single { get<VidplayerDatabase>().videoEmbeddingDao() }
 
     single { PreferencesRepository(androidContext()) }
     single { SafVideoScanner(androidContext()) }
