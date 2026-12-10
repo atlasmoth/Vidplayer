@@ -174,6 +174,7 @@ import ebuka.vidplayer.core.model.LibraryViewMode
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
 import ebuka.vidplayer.core.model.PlaylistItem
+import ebuka.vidplayer.core.model.SmartCollection
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
 import ebuka.vidplayer.core.model.VideoFormats
@@ -194,6 +195,7 @@ fun LibraryScreen(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val visualModelState by viewModel.visualModelState.collectAsStateWithLifecycle()
     val visualIndexProgress by viewModel.visualIndexProgress.collectAsStateWithLifecycle()
+    val speechPacks by viewModel.speechPacks.collectAsStateWithLifecycle()
     val promptSmartSearchSheet by viewModel.promptSmartSearchSheet.collectAsStateWithLifecycle()
     val metrics = rememberAdaptiveMetrics()
     val gridState = rememberLazyGridState()
@@ -204,6 +206,7 @@ fun LibraryScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
+    var newSmartCollectionSeedQuery by remember { mutableStateOf<String?>(null) }
     var showSmartSearchSheet by remember { mutableStateOf(false) }
     var showRecentlyWatchedSidebar by remember { mutableStateOf(false) }
     var showFolderBrowserDialog by rememberSaveable { mutableStateOf(false) }
@@ -502,6 +505,7 @@ fun LibraryScreen(
                     horizontalPadding = metrics.horizontalPadding,
                     useNavigationRail = useNavigationRail,
                     onPickImageSearch = launchImageSearch,
+                    onPinSmartCollection = { query -> newSmartCollectionSeedQuery = query },
                     onOpenSmartSearch = { showSmartSearchSheet = true },
                     onSelectSource = viewModel::onSelectSource,
                     onSetLayoutMode = viewModel::onSetLayoutMode,
@@ -628,11 +632,15 @@ fun LibraryScreen(
                     state.viewMode == LibraryViewMode.PLAYLISTS && state.selectedPlaylist == null -> {
                         PlaylistsOverviewGrid(
                             playlists = state.playlists,
+                            smartCollections = state.smartCollections,
                             horizontalPadding = metrics.horizontalPadding,
                             gridSpacing = metrics.gridSpacing,
                             onCreatePlaylist = { showNewPlaylistDialog = true },
                             onOpenPlaylist = viewModel::onOpenPlaylist,
                             onDeletePlaylist = viewModel::onDeletePlaylist,
+                            onCreateSmartCollection = { newSmartCollectionSeedQuery = "" },
+                            onOpenSmartCollection = viewModel::onOpenSmartCollection,
+                            onDeleteSmartCollection = viewModel::onDeleteSmartCollection,
                         )
                     }
 
@@ -1076,6 +1084,7 @@ fun LibraryScreen(
             indexProgress = visualIndexProgress,
             density = state.visualIndexDensity,
             chargingOnly = state.visualIndexChargingOnly,
+            stage2ChargingOnly = state.visualIndexStage2ChargingOnly,
             onDownloadModel = viewModel::onDownloadVisualModel,
             onCancelDownload = viewModel::onCancelVisualModelDownload,
             onDeleteModel = viewModel::onDeleteVisualModel,
@@ -1083,6 +1092,11 @@ fun LibraryScreen(
             onPauseIndexing = viewModel::onPauseVisualIndexing,
             onSelectDensity = viewModel::onSetVisualIndexDensity,
             onToggleChargingOnly = viewModel::onSetVisualIndexChargingOnly,
+            onToggleStage2ChargingOnly = viewModel::onSetVisualIndexStage2ChargingOnly,
+            speechPacks = speechPacks,
+            onDownloadSpeechPack = viewModel::onDownloadSpeechPack,
+            onCancelSpeechPackDownload = viewModel::onCancelSpeechPackDownload,
+            onDeleteSpeechPack = viewModel::onDeleteSpeechPack,
             onPickImageSearch = launchImageSearch,
             onDismiss = { showSmartSearchSheet = false },
         )
@@ -1103,6 +1117,57 @@ fun LibraryScreen(
                 folderPicker.launch(null)
             },
             onDismiss = { showFolderBrowserDialog = false },
+        )
+    }
+
+    val smartSeed = newSmartCollectionSeedQuery
+    if (smartSeed != null) {
+        var name by remember(smartSeed) { mutableStateOf(smartSeed) }
+        var query by remember(smartSeed) { mutableStateOf(smartSeed) }
+        AlertDialog(
+            onDismissRequest = { newSmartCollectionSeedQuery = null },
+            shape = RoundedCornerShape(28.dp),
+            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+            title = { Text("New Smart Collection") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Auto-updates via ObjectBox HNSW whenever new videos are indexed.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it },
+                        label = { Text("Collection name") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = { Text("Scene or vibe prompt") },
+                        placeholder = { Text("e.g. night city drive, beach sunset") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = query.isNotBlank(),
+                    shape = CircleShape,
+                    onClick = {
+                        viewModel.onCreateSmartCollection(name, query)
+                        newSmartCollectionSeedQuery = null
+                    },
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { newSmartCollectionSeedQuery = null }) { Text("Cancel") }
+            },
         )
     }
 
@@ -1635,11 +1700,15 @@ private fun FolderGridCard(
 @Composable
 private fun PlaylistsOverviewGrid(
     playlists: List<PlaylistItem>,
+    smartCollections: List<SmartCollection>,
     horizontalPadding: Dp,
     gridSpacing: Dp,
     onCreatePlaylist: () -> Unit,
     onOpenPlaylist: (String) -> Unit,
     onDeletePlaylist: (String) -> Unit,
+    onCreateSmartCollection: () -> Unit,
+    onOpenSmartCollection: (SmartCollection) -> Unit,
+    onDeleteSmartCollection: (String) -> Unit,
 ) {
     LazyVerticalGrid(
         columns = GridCells.Adaptive(minSize = 270.dp),
@@ -1658,6 +1727,109 @@ private fun PlaylistsOverviewGrid(
         item(span = { GridItemSpan(maxLineSpan) }) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeadingRow(title = "Live Smart Collections", count = smartCollections.size)
+                FilledTonalButton(
+                    onClick = onCreateSmartCollection,
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Smart collection")
+                }
+            }
+        }
+
+        if (smartCollections.isEmpty()) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.28f),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Icon(
+                            Icons.Rounded.AutoAwesome,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                        )
+                        Text(
+                            text = "Pin any scene prompt (like \"night city\" or \"concerts\") as a self-updating AI collection.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+            }
+        } else {
+            items(items = smartCollections, key = { it.id }) { sc ->
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.34f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(22.dp))
+                        .clickable { onOpenSmartCollection(sc) },
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.tertiaryContainer,
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sc.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = "\"${sc.queryText}\"",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.tertiary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        IconButton(onClick = { onDeleteSmartCollection(sc.id) }) {
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete smart collection",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1756,6 +1928,7 @@ private fun LibraryTopHeader(
     horizontalPadding: Dp,
     useNavigationRail: Boolean,
     onPickImageSearch: () -> Unit,
+    onPinSmartCollection: (String) -> Unit,
     onOpenSmartSearch: () -> Unit,
     onSelectSource: (String?) -> Unit,
     onSetLayoutMode: (LibraryLayoutMode) -> Unit,
@@ -1798,6 +1971,7 @@ private fun LibraryTopHeader(
                             isVectorSearching = state.isVectorSearching,
                             visualSearchReady = visualSearchReady,
                             onPickImageSearch = onPickImageSearch,
+                            onPinSmartCollection = onPinSmartCollection,
                             modifier = Modifier.width(340.dp),
                         )
                         LayoutModeConnectedGroup(
@@ -1883,6 +2057,7 @@ private fun LibraryTopHeader(
                                     isVectorSearching = state.isVectorSearching,
                                     visualSearchReady = visualSearchReady,
                                     onPickImageSearch = onPickImageSearch,
+                                    onPinSmartCollection = onPinSmartCollection,
                                     modifier = Modifier.weight(1f),
                                 )
                                 LayoutModeConnectedGroup(
@@ -1902,6 +2077,7 @@ private fun LibraryTopHeader(
                                 isVectorSearching = state.isVectorSearching,
                                 visualSearchReady = visualSearchReady,
                                 onPickImageSearch = onPickImageSearch,
+                                onPinSmartCollection = onPinSmartCollection,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             Row(
@@ -2127,6 +2303,7 @@ private fun ExpressiveSearchField(
     isVectorSearching: Boolean,
     visualSearchReady: Boolean,
     onPickImageSearch: () -> Unit,
+    onPinSmartCollection: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val focusRequester = remember { FocusRequester() }
@@ -2193,6 +2370,19 @@ private fun ExpressiveSearchField(
                 )
             }
             if (searchFieldState.text.isNotEmpty()) {
+                if (visualSearchReady && searchFieldState.text.trim().length >= 2) {
+                    IconButton(
+                        onClick = { onPinSmartCollection(searchFieldState.text.toString().trim()) },
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = "Save as Smart Collection",
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+                }
                 IconButton(
                     onClick = {
                         searchFieldState.clearText()

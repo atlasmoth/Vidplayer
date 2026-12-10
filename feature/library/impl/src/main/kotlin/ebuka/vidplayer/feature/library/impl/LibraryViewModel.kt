@@ -20,8 +20,11 @@ import ebuka.vidplayer.core.model.MediaTechInfo
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.PlaylistItem
+import ebuka.vidplayer.core.model.SmartCollection
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
+import ebuka.vidplayer.core.model.SpeechPackId
+import ebuka.vidplayer.core.model.SpeechPackState
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VisualIndexDensity
 import ebuka.vidplayer.core.model.VisualIndexProgress
@@ -32,6 +35,7 @@ import ebuka.vidplayer.core.player.MediaTechInspector
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
+import ebuka.vidplayer.core.search.speech.SpeechModelManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -50,7 +54,10 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.Collections
+import java.util.UUID
 
 data class LibraryUiState(
     val sources: List<MediaSource> = emptyList(),
@@ -65,6 +72,7 @@ data class LibraryUiState(
     val continueWatching: List<VideoItem> = emptyList(),
     val recentlyWatched: List<VideoItem> = emptyList(),
     val playlists: List<PlaylistItem> = emptyList(),
+    val smartCollections: List<SmartCollection> = emptyList(),
     val selectedPlaylist: PlaylistItem? = null,
     val videos: List<VideoItem> = emptyList(),
     val progressMap: Map<String, PlaybackProgress> = emptyMap(),
@@ -80,6 +88,7 @@ data class LibraryUiState(
     val previewState: PreviewState = PreviewState(),
     val visualIndexDensity: VisualIndexDensity = VisualIndexDensity.BALANCED,
     val visualIndexChargingOnly: Boolean = false,
+    val visualIndexStage2ChargingOnly: Boolean = true,
     val isVectorSearching: Boolean = false,
     val visualQueryLabel: String? = null,
     val visualQueryImageUri: String? = null,
@@ -126,11 +135,13 @@ class LibraryViewModel(
     private val mediaTechInspector: MediaTechInspector,
     val vaultManager: BiometricVaultManager,
     private val visualIndexCoordinator: VisualIndexCoordinator,
+    private val speechModelManager: SpeechModelManager,
 ) : ViewModel() {
 
     val searchFieldState = TextFieldState()
     val visualModelState: StateFlow<VisualModelState> = visualIndexCoordinator.modelState
     val visualIndexProgress: StateFlow<VisualIndexProgress> = visualIndexCoordinator.indexProgress
+    val speechPacks: StateFlow<Map<SpeechPackId, SpeechPackState>> = speechModelManager.packs
 
     private val _promptSmartSearchSheet = MutableStateFlow(false)
     val promptSmartSearchSheet: StateFlow<Boolean> = _promptSmartSearchSheet.asStateFlow()
@@ -333,6 +344,10 @@ class LibraryViewModel(
             secondary.playlists.find { it.id == id }
         }
 
+        val smartCollections = runCatching {
+            smartJson.decodeFromString<List<SmartCollection>>(prefs.smartCollectionsJson)
+        }.getOrDefault(emptyList())
+
         LibraryUiState(
             sources = sources,
             activeSource = activeSource,
@@ -346,6 +361,7 @@ class LibraryViewModel(
             continueWatching = visibleContinueWatching,
             recentlyWatched = visibleRecentlyWatched,
             playlists = secondary.playlists,
+            smartCollections = smartCollections,
             selectedPlaylist = selectedPlaylist,
             videos = displayedVideos,
             progressMap = primary.progress,
@@ -361,6 +377,7 @@ class LibraryViewModel(
             previewState = secondary.preview,
             visualIndexDensity = prefs.visualIndexDensity,
             visualIndexChargingOnly = prefs.visualIndexChargingOnly,
+            visualIndexStage2ChargingOnly = prefs.visualIndexStage2ChargingOnly,
             isVectorSearching = visualRuntime.isSearching,
             visualQueryLabel = visualRuntime.queryLabel,
             visualQueryImageUri = visualRuntime.queryImageUri,
@@ -821,6 +838,66 @@ class LibraryViewModel(
         }
     }
 
+    fun onCreateSmartCollection(name: String, queryText: String) {
+        val cleanQuery = queryText.trim()
+        val cleanName = name.trim().ifBlank { cleanQuery }
+        if (cleanQuery.isBlank()) return
+        viewModelScope.launch {
+            val current = uiState.value.smartCollections
+            val created = SmartCollection(
+                id = "sc_${UUID.randomUUID().toString().take(10)}",
+                name = cleanName,
+                queryText = cleanQuery,
+                createdAtMs = System.currentTimeMillis(),
+            )
+            preferencesRepository.setSmartCollectionsJson(smartJson.encodeToString(listOf(created) + current))
+            localOverlay.update { it.copy(actionMessage = "Saved Smart Collection \"${created.name}\"") }
+        }
+    }
+
+    fun onDeleteSmartCollection(id: String) {
+        viewModelScope.launch {
+            val updated = uiState.value.smartCollections.filterNot { it.id == id }
+            preferencesRepository.setSmartCollectionsJson(smartJson.encodeToString(updated))
+            localOverlay.update { it.copy(actionMessage = "Smart Collection removed") }
+        }
+    }
+
+    fun onOpenSmartCollection(collection: SmartCollection) {
+        if (visualModelState.value.status != VisualModelStatus.READY) {
+            localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
+            _promptSmartSearchSheet.value = true
+            return
+        }
+        if (visualIndexProgress.value.totalEmbeddings <= 0) {
+            localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
+            _promptSmartSearchSheet.value = true
+            return
+        }
+        if (uiState.value.viewMode == LibraryViewMode.PLAYLISTS) {
+            onSetViewMode(LibraryViewMode.ALL)
+        }
+        textVectorSearchJob?.cancel()
+        explicitVisualSearchJob?.cancel()
+        searchFieldState.clearText()
+        rawQuery.value = ""
+        explicitVisualSearchJob = viewModelScope.launch {
+            visualSearchRuntime.value = VisualSearchRuntime(
+                isSearching = true,
+                queryLabel = "Smart · ${collection.name}",
+                isExplicitVisualQuery = true,
+            )
+            val hits = visualIndexCoordinator.searchByText(
+                query = collection.queryText,
+                activeSourceId = uiState.value.activeSourceId,
+                lockedSourceIds = computeLockedSourceIds(),
+            )
+            visualSearchRuntime.update {
+                it.copy(isSearching = false, hits = hits)
+            }
+        }
+    }
+
     fun onClearVisualQuery() {
         textVectorSearchJob?.cancel()
         explicitVisualSearchJob?.cancel()
@@ -857,6 +934,23 @@ class LibraryViewModel(
 
     fun onSetVisualIndexChargingOnly(chargingOnly: Boolean) {
         viewModelScope.launch { preferencesRepository.setVisualIndexChargingOnly(chargingOnly) }
+    }
+
+    fun onSetVisualIndexStage2ChargingOnly(chargingOnly: Boolean) {
+        viewModelScope.launch { preferencesRepository.setVisualIndexStage2ChargingOnly(chargingOnly) }
+    }
+
+    fun onDownloadSpeechPack(packId: SpeechPackId) {
+        speechModelManager.schedulePackDownload(packId)
+    }
+
+    fun onCancelSpeechPackDownload(packId: SpeechPackId) {
+        speechModelManager.cancelPackDownload(packId)
+    }
+
+    fun onDeleteSpeechPack(packId: SpeechPackId) {
+        speechModelManager.deletePack(packId)
+        localOverlay.update { it.copy(actionMessage = "Removed ${packId.displayName}") }
     }
 
     private fun computeLockedSourceIds(): Set<String> {
@@ -945,5 +1039,9 @@ class LibraryViewModel(
     override fun onCleared() {
         previewController.stopPreview()
         super.onCleared()
+    }
+
+    companion object {
+        private val smartJson = Json { ignoreUnknownKeys = true }
     }
 }

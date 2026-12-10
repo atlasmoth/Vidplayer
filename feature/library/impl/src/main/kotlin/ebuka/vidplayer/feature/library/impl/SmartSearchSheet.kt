@@ -52,6 +52,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import ebuka.vidplayer.core.model.SpeechPackId
+import ebuka.vidplayer.core.model.SpeechPackState
+import ebuka.vidplayer.core.model.SpeechPackStatus
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VisualIndexDensity
 import ebuka.vidplayer.core.model.VisualIndexProgress
@@ -66,6 +69,7 @@ fun SmartSearchSheet(
     indexProgress: VisualIndexProgress,
     density: VisualIndexDensity,
     chargingOnly: Boolean,
+    stage2ChargingOnly: Boolean = true,
     onDownloadModel: () -> Unit,
     onCancelDownload: () -> Unit,
     onDeleteModel: () -> Unit,
@@ -73,6 +77,11 @@ fun SmartSearchSheet(
     onPauseIndexing: () -> Unit,
     onSelectDensity: (VisualIndexDensity) -> Unit,
     onToggleChargingOnly: (Boolean) -> Unit,
+    onToggleStage2ChargingOnly: (Boolean) -> Unit = {},
+    speechPacks: Map<SpeechPackId, SpeechPackState> = emptyMap(),
+    onDownloadSpeechPack: (SpeechPackId) -> Unit = {},
+    onCancelSpeechPackDownload: (SpeechPackId) -> Unit = {},
+    onDeleteSpeechPack: (SpeechPackId) -> Unit = {},
     onPickImageSearch: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -301,6 +310,8 @@ fun SmartSearchSheet(
                             )
 
                             val statusLine = when {
+                                indexProgress.pausedForPlayback && indexProgress.currentVideoTitle?.startsWith("Cooling down") == true ->
+                                    "Cooling down briefly to keep your device comfortable"
                                 indexProgress.pausedForPlayback ->
                                     "Paused while video is playing to keep playback smooth"
                                 indexProgress.isRunning && !indexProgress.currentVideoTitle.isNullOrBlank() ->
@@ -405,41 +416,68 @@ fun SmartSearchSheet(
                         shape = RoundedCornerShape(22.dp),
                         color = MaterialTheme.colorScheme.surfaceContainer,
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 18.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                modifier = Modifier.weight(1f),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                             ) {
-                                Icon(
-                                    Icons.Rounded.Bolt,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp),
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f),
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Bolt,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Deep scenes only while charging",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = "Fast thumbnail pass runs anytime; thermal throttling always active",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = stage2ChargingOnly,
+                                    onCheckedChange = onToggleStage2ChargingOnly,
                                 )
-                                Column {
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                                     Text(
-                                        text = "Index only while charging",
+                                        text = "All auto-indexing only while charging",
                                         style = MaterialTheme.typography.titleSmall,
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = "Applies to automatic background indexing",
+                                        text = "Applies when new videos appear on folder sync",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
                                 }
+                                Switch(
+                                    checked = chargingOnly,
+                                    onCheckedChange = onToggleChargingOnly,
+                                )
                             }
-                            Switch(
-                                checked = chargingOnly,
-                                onCheckedChange = onToggleChargingOnly,
-                            )
                         }
                     }
                 }
@@ -457,6 +495,104 @@ fun SmartSearchSheet(
                         Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Delete model & clear vector index")
+                    }
+                }
+            }
+
+            if (speechPacks.isNotEmpty()) {
+                item {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "Offline Speech & Voice Packs",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        SpeechPackId.entries.forEach { packId ->
+                            val packState = speechPacks[packId] ?: SpeechPackState(packId)
+                            Surface(
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainer,
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                            Text(
+                                                text = packId.displayName,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = when (packState.status) {
+                                                    SpeechPackStatus.READY -> "Ready on device · ${VideoFormats.formatBytes(packState.diskBytes)}"
+                                                    SpeechPackStatus.EXTRACTING -> "Extracting model archive…"
+                                                    SpeechPackStatus.DOWNLOADING -> "${VideoFormats.formatBytes(packState.downloadedBytes)} / ${VideoFormats.formatBytes(packState.totalBytes)}"
+                                                    SpeechPackStatus.ERROR -> packState.errorMessage ?: "Download failed"
+                                                    SpeechPackStatus.NOT_DOWNLOADED -> packId.subtitle
+                                                },
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = if (packState.status == SpeechPackStatus.ERROR) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        when (packState.status) {
+                                            SpeechPackStatus.READY -> {
+                                                FilledTonalButton(
+                                                    onClick = { onDeleteSpeechPack(packId) },
+                                                    shape = CircleShape,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Remove")
+                                                }
+                                            }
+                                            SpeechPackStatus.DOWNLOADING, SpeechPackStatus.EXTRACTING -> {
+                                                FilledTonalButton(
+                                                    onClick = { onCancelSpeechPackDownload(packId) },
+                                                    shape = CircleShape,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Cancel")
+                                                }
+                                            }
+                                            SpeechPackStatus.NOT_DOWNLOADED, SpeechPackStatus.ERROR -> {
+                                                FilledTonalButton(
+                                                    onClick = { onDownloadSpeechPack(packId) },
+                                                    shape = CircleShape,
+                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                                ) {
+                                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text("Get")
+                                                }
+                                            }
+                                        }
+                                    }
+                                    if (packState.status == SpeechPackStatus.DOWNLOADING || packState.status == SpeechPackStatus.EXTRACTING) {
+                                        LinearWavyProgressIndicator(
+                                            progress = { packState.progress },
+                                            color = MaterialTheme.colorScheme.tertiary,
+                                            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
