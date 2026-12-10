@@ -66,6 +66,8 @@ import ebuka.vidplayer.core.player.SeekPreviewExtractor
 import ebuka.vidplayer.core.player.SubtitleSearchService
 import ebuka.vidplayer.core.player.VideoClipExporter
 import ebuka.vidplayer.core.player.VidplayerMediaFactory
+import ebuka.vidplayer.core.search.PlaybackYieldSignal
+import ebuka.vidplayer.core.search.VisualIndexCoordinator
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CoroutineScope
@@ -220,6 +222,8 @@ class PlayerViewModel(
     private val subtitleSearchService: SubtitleSearchService,
     private val clipExporter: VideoClipExporter,
     private val castController: CastController,
+    private val playbackYieldSignal: PlaybackYieldSignal,
+    private val visualIndexCoordinator: VisualIndexCoordinator,
 ) : ViewModel() {
 
     private var _player: ExoPlayer = mediaFactory.createMainPlayer(
@@ -253,6 +257,7 @@ class PlayerViewModel(
     private var bannerClearJob: Job? = null
     private val pendingCueJobs = Collections.synchronizedList(ArrayList<Job>())
     private var pendingResumeMs: Long = 0L
+    private var pendingResumeIsExplicitJump: Boolean = false
     private var preBoostSpeed: Float = 1f
     private var sleepTimerEndElapsedMs: Long? = null
     private var liveNotificationsEnabledCache: Boolean = true
@@ -440,6 +445,7 @@ class PlayerViewModel(
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
+            playbackYieldSignal.setMainPlayerActive(isPlaying)
             snapshot.update { it.copy(isPlaying = isPlaying) }
             if (isPlaying) {
                 player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
@@ -457,9 +463,11 @@ class PlayerViewModel(
                     val dur = player.duration.coerceAtLeast(0L)
                     if (pendingResumeMs > 0L) {
                         val resumeAt = pendingResumeMs
+                        val isExplicit = pendingResumeIsExplicitJump
                         pendingResumeMs = 0L
-                        if (dur <= 0L || resumeAt < dur - PlaybackProgress.END_THRESHOLD_MS) {
-                            player.seekTo(resumeAt)
+                        pendingResumeIsExplicitJump = false
+                        if (isExplicit || dur <= 0L || resumeAt < dur - PlaybackProgress.END_THRESHOLD_MS) {
+                            player.seekTo(resumeAt.coerceAtMost(if (dur > 0L) (dur - 500L).coerceAtLeast(0L) else resumeAt))
                             snapshot.update { it.copy(resumedFromMs = resumeAt) }
                         }
                     }
@@ -562,7 +570,30 @@ class PlayerViewModel(
             }
 
             activeSourceId.value = key.sourceId ?: video.sourceId.takeIf { it != EXTERNAL_SOURCE_ID }
-            openVideoInternal(video)
+            openVideoInternal(video, overrideStartMs = key.startPositionMs)
+        }
+    }
+
+    fun findSimilarToCurrentFrame(onNavigateBack: () -> Unit) {
+        val video = snapshot.value.activeVideo ?: return
+        if (!visualIndexCoordinator.modelManager.isModelReady()) {
+            showTransientBanner("Enable Smart Search in the library to find similar scenes")
+            return
+        }
+        val posMs = player.currentPosition.coerceAtLeast(0L)
+        viewModelScope.launch {
+            val frame = visualIndexCoordinator.extractFrameForSimilarSearch(video.uri, posMs)
+            if (frame == null) {
+                showTransientBanner("Could not capture current frame for similarity search")
+                return@launch
+            }
+            val label = "Scene · ${video.title} (${VideoFormats.formatDurationMs(posMs)})"
+            visualIndexCoordinator.submitFrameSearchFromPlayer(
+                label = label,
+                bitmap = frame,
+                excludeVideoId = video.id,
+            )
+            onNavigateBack()
         }
     }
 
@@ -580,7 +611,10 @@ class PlayerViewModel(
         }
     }
 
-    private suspend fun openVideoInternal(video: VideoItem) {
+    private suspend fun openVideoInternal(
+        video: VideoItem,
+        overrideStartMs: Long? = null,
+    ) {
         lastSavedSecond = -1L
         cancelPendingCues()
         chapterJob?.cancel()
@@ -589,7 +623,13 @@ class PlayerViewModel(
             libraryRepository.markVideoViewed(video.id)
         }
         val saved = libraryRepository.getProgress(video.id)
-        pendingResumeMs = if (saved?.shouldResume() == true) saved.positionMs else 0L
+        if (overrideStartMs != null && overrideStartMs > 0L) {
+            pendingResumeMs = overrideStartMs
+            pendingResumeIsExplicitJump = true
+        } else {
+            pendingResumeMs = if (saved?.shouldResume() == true) saved.positionMs else 0L
+            pendingResumeIsExplicitJump = false
+        }
         val sourceLocked = if (video.sourceId != EXTERNAL_SOURCE_ID) {
             libraryRepository.getSourceById(video.sourceId)?.isLocked == true
         } else false
@@ -604,7 +644,11 @@ class PlayerViewModel(
             _player.release()
             _player = reclaimed
             _player.addListener(playerListener)
+            if (overrideStartMs != null && overrideStartMs > 0L) {
+                reclaimed.seekTo(overrideStartMs)
+            }
             pendingResumeMs = 0L
+            pendingResumeIsExplicitJump = false
         }
 
         snapshot.update {
@@ -1562,6 +1606,7 @@ class PlayerViewModel(
     fun prepareForClose() {
         if (closing) return
         closing = true
+        playbackYieldSignal.setMainPlayerActive(false)
         positionTicker?.cancel()
         chapterJob?.cancel()
         bannerClearJob?.cancel()

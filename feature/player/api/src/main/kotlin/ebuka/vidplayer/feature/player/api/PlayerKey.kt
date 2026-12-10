@@ -8,4 +8,5 @@ data class PlayerKey(
     val videoId: String = "",
     val sourceId: String? = null,
     val externalUri: String? = null,
+    val startPositionMs: Long? = null,
 ) : NavKey

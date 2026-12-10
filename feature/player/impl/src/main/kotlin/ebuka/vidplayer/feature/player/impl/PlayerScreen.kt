@@ -707,6 +707,9 @@ fun PlayerScreen(
                 onStepFrameBack = { viewModel.stepFrame(forward = false) },
                 onStepFrameForward = { viewModel.stepFrame(forward = true) },
                 onCaptureFrame = viewModel::captureCurrentFrame,
+                onFindSimilarScene = {
+                    viewModel.findSimilarToCurrentFrame(onNavigateBack = handleClose)
+                },
                 onAddBookmark = viewModel::addCurrentBookmark,
                 onJumpToBookmark = viewModel::jumpToBookmark,
                 onDeleteBookmark = viewModel::deleteBookmark,

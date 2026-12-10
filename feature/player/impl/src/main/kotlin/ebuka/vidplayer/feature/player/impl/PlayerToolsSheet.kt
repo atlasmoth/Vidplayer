@@ -117,6 +117,7 @@ fun PlayerToolsSheet(
     onStepFrameBack: () -> Unit,
     onStepFrameForward: () -> Unit,
     onCaptureFrame: () -> Unit,
+    onFindSimilarScene: () -> Unit = {},
     onAddBookmark: (String) -> Unit,
     onJumpToBookmark: (VideoBookmark) -> Unit,
     onDeleteBookmark: (String) -> Unit,
@@ -215,6 +216,19 @@ fun PlayerToolsSheet(
                         Spacer(Modifier.width(6.dp))
                         Text("Capture", maxLines = 1)
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        onDismiss()
+                        onFindSimilarScene()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Find similar scenes in library")
                 }
             }
 
