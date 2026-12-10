@@ -121,6 +121,7 @@ import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -149,6 +150,7 @@ import ebuka.vidplayer.core.designsystem.adaptive.FormFactor
 import ebuka.vidplayer.core.designsystem.adaptive.rememberAdaptiveMetrics
 import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyGridScrollbar
 import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyListScrollbar
+import ebuka.vidplayer.core.designsystem.components.ExpressiveScrollToTopFab
 import ebuka.vidplayer.core.designsystem.components.ExpressiveStatusCard
 import ebuka.vidplayer.core.model.FolderEntry
 import ebuka.vidplayer.core.model.LibraryLayoutMode
@@ -773,6 +775,24 @@ fun LibraryScreen(
                                     gridState = gridState,
                                     modifier = Modifier.align(Alignment.CenterEnd),
                                 )
+
+                                val showGridScrollTop by remember(gridState) {
+                                    derivedStateOf { gridState.firstVisibleItemIndex >= 6 }
+                                }
+                                ExpressiveScrollToTopFab(
+                                    visible = showGridScrollTop,
+                                    onClick = {
+                                        scope.launch {
+                                            if (gridState.firstVisibleItemIndex > 30) {
+                                                gridState.scrollToItem(12)
+                                            }
+                                            gridState.animateScrollToItem(0)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 24.dp, bottom = 22.dp),
+                                )
                             }
                         } else {
                             val detailed = state.layoutMode == LibraryLayoutMode.DETAILED_LIST
@@ -916,6 +936,24 @@ fun LibraryScreen(
                                 ExpressiveLazyListScrollbar(
                                     listState = listState,
                                     modifier = Modifier.align(Alignment.CenterEnd),
+                                )
+
+                                val showListScrollTop by remember(listState) {
+                                    derivedStateOf { listState.firstVisibleItemIndex >= 6 }
+                                }
+                                ExpressiveScrollToTopFab(
+                                    visible = showListScrollTop,
+                                    onClick = {
+                                        scope.launch {
+                                            if (listState.firstVisibleItemIndex > 30) {
+                                                listState.scrollToItem(12)
+                                            }
+                                            listState.animateScrollToItem(0)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(end = 24.dp, bottom = 22.dp),
                                 )
                             }
                         }
