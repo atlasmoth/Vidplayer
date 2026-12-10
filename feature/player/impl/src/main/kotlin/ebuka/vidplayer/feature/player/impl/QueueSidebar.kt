@@ -1,6 +1,8 @@
 package ebuka.vidplayer.feature.player.impl
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
@@ -75,6 +77,7 @@ import androidx.media3.common.Player
 import androidx.media3.ui.compose.PlayerSurface
 import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil3.compose.AsyncImage
+import ebuka.vidplayer.core.designsystem.components.ExpressiveLazyListScrollbar
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
@@ -109,7 +112,7 @@ fun ModalExpressiveQueueSidebar(
         AnimatedVisibility(
             visible = open,
             enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-            exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
+            exit = fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
         ) {
             Box(
                 modifier = Modifier
@@ -127,7 +130,7 @@ fun ModalExpressiveQueueSidebar(
                 initialOffsetX = { it },
             ),
             exit = slideOutHorizontally(
-                animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+                animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
                 targetOffsetX = { it },
             ),
         ) {
@@ -206,11 +209,25 @@ fun DockedExpressiveQueueSidebar(
     Surface(
         modifier = modifier
             .width(width)
-            .fillMaxHeight(),
+            .fillMaxHeight()
+            .pointerInput(Unit) {
+                var dragAccumulated = 0f
+                detectHorizontalDragGestures(
+                    onDragEnd = {
+                        if (dragAccumulated > 90f) onClose()
+                        dragAccumulated = 0f
+                    },
+                    onDragCancel = { dragAccumulated = 0f },
+                    onHorizontalDrag = { _, dragAmount ->
+                        if (dragAmount > 0f) dragAccumulated += dragAmount
+                    },
+                )
+            },
         shape = MaterialTheme.shapes.extraLarge,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        tonalElevation = 3.dp,
+        tonalElevation = 6.dp,
+        shadowElevation = 8.dp,
     ) {
         QueueSidebarContent(
             activeVideo = activeVideo,
@@ -256,7 +273,9 @@ private fun QueueSidebarContent(
     modifier: Modifier = Modifier,
 ) {
     val isFiltered = queueQuery.isNotBlank()
-    val activeIsListed = activeVideo != null && queueVideos.any { it.id == activeVideo.id }
+    val activeIsListed = remember(activeVideo?.id, queueVideos) {
+        activeVideo != null && queueVideos.any { it.id == activeVideo.id }
+    }
 
     LaunchedEffect(listState.isScrollInProgress) {
         if (listState.isScrollInProgress && previewState.activeVideoId != null) {
@@ -371,12 +390,17 @@ private fun QueueSidebarContent(
         Spacer(Modifier.height(8.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
 
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 10.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
             if (activeVideo != null && !activeIsListed) {
                 item(key = "pinned_now_playing") {
                     Surface(
@@ -469,6 +493,14 @@ private fun QueueSidebarContent(
                     )
                 }
             }
+            }
+
+            ExpressiveLazyListScrollbar(
+                listState = listState,
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(vertical = 6.dp, horizontal = 2.dp),
+            )
         }
     }
 }

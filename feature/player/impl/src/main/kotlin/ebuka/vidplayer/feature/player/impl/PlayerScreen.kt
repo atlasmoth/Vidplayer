@@ -18,6 +18,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -485,119 +487,119 @@ fun PlayerScreen(
                 }
             },
     ) {
-        Row(modifier = Modifier.fillMaxSize()) {
-            VideoStage(
-                state = state,
-                viewModel = viewModel,
-                contentScale = contentScale,
-                controlsVisible = controlsVisible && !isInPip,
-                hudState = if (isInPip) GestureHudState.None else hudState,
-                isSliderScrubbing = isSliderScrubbing,
-                sliderPositionMs = sliderPositionMs,
-                speedMenuExpanded = speedMenuExpanded,
-                videoZoom = videoZoom,
-                videoPanX = videoPanX,
-                videoPanY = videoPanY,
-                onStageSizeChanged = { stageSize = it },
-                onResetZoom = {
-                    videoZoom = 1f
-                    videoPanX = 0f
-                    videoPanY = 0f
-                },
-                onSpeedMenuExpandedChange = { speedMenuExpanded = it },
-                currentBrightnessProvider = { currentBrightness },
-                currentVolumeProvider = { readSystemVolumeFraction(audioManager) },
-                onSingleTap = { controlsVisible = !controlsVisible },
-                onDoubleTapLeft = {
-                    viewModel.seekBy(-seekStepMs)
-                    hudState = GestureHudState.TapAction("−${state.seekStepSeconds}s", isSeekForward = false)
-                },
-                onDoubleTapCenter = {
-                    val playing = viewModel.togglePlayPause()
-                    hudState = GestureHudState.TapAction(if (playing) "Play" else "Pause")
-                },
-                onDoubleTapRight = {
-                    viewModel.seekBy(seekStepMs)
-                    hudState = GestureHudState.TapAction("+${state.seekStepSeconds}s", isSeekForward = true)
-                },
-                onScrubStart = { viewModel.pausePlayback() },
-                onScrubUpdate = { target, delta ->
-                    viewModel.seekTo(target)
-                    viewModel.requestSeekPreview(target)
-                    hudState = GestureHudState.Scrub(target, delta)
-                },
-                onScrubEnd = { wasPlaying ->
-                    hudState = GestureHudState.None
-                    viewModel.clearSeekPreview()
-                    if (wasPlaying) viewModel.player.play()
-                },
-                onBrightnessChange = applyBrightness,
-                onVolumeChange = applyVolume,
-                onVerticalDragEnd = { hudState = GestureHudState.None },
-                onLongPressSpeedStart = viewModel::beginTemporarySpeedBoost,
-                onLongPressSpeedEnd = viewModel::endTemporarySpeedBoost,
-                onZoomPan = applyZoomPan,
-                onSliderScrubChange = { pos ->
-                    isSliderScrubbing = true
-                    sliderPositionMs = pos
-                    viewModel.requestSeekPreview(pos)
-                },
-                onSliderScrubFinish = {
-                    viewModel.seekTo(sliderPositionMs)
-                    viewModel.clearSeekPreview()
-                    isSliderScrubbing = false
-                },
-                onBack = onBack,
-                onMinimizeToMiniPlayer = {
-                    if (viewModel.minimizeToMiniPlayer()) {
-                        onBack()
-                    }
-                },
-                onEnterPip = enterPip,
-                onOpenTracks = { trackSheetOpen = true },
-                onOpenTools = { toolsSheetOpen = true },
-                onOpenCast = { castSheetOpen = true },
-                isInPip = isInPip,
-                isTabletopMode = metrics.isTabletopMode,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            )
-
-            if (useDockedSidebar) {
-                AnimatedVisibility(
-                    visible = state.queueOpen,
-                    enter = slideInHorizontally(
-                        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-                        initialOffsetX = { it / 2 },
-                    ) + fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                    exit = slideOutHorizontally(
-                        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-                        targetOffsetX = { it / 2 },
-                    ) + fadeOut(MaterialTheme.motionScheme.fastEffectsSpec()),
-                ) {
-                    DockedExpressiveQueueSidebar(
-                        activeVideo = state.activeVideo,
-                        queueVideos = state.queueVideos,
-                        queueQuery = state.queueQuery,
-                        progressMap = state.progressMap,
-                        previewState = state.previewState,
-                        previewPlayer = viewModel.previewPlayer,
-                        listState = queueListState,
-                        width = metrics.queueSidebarWidth,
-                        onQueryChange = viewModel::onQueueQueryChange,
-                        onSelectVideo = viewModel::selectVideo,
-                        onEnsureThumbnail = viewModel::ensureThumbnail,
-                        onStartPreview = viewModel::startQueuePreview,
-                        onStopPreview = viewModel::stopQueuePreview,
-                        onBeginPreviewScrub = viewModel::beginQueuePreviewScrub,
-                        onScrubPreview = viewModel::scrubQueuePreview,
-                        onEndPreviewScrub = viewModel::endQueuePreviewScrub,
-                        onLocateActive = locateActiveInQueue,
-                        onClose = viewModel::closeQueue,
-                        modifier = Modifier.padding(top = 12.dp, bottom = 12.dp, end = 12.dp),
-                    )
+        VideoStage(
+            state = state,
+            viewModel = viewModel,
+            contentScale = contentScale,
+            controlsVisible = controlsVisible && !isInPip,
+            hudState = if (isInPip) GestureHudState.None else hudState,
+            isSliderScrubbing = isSliderScrubbing,
+            sliderPositionMs = sliderPositionMs,
+            speedMenuExpanded = speedMenuExpanded,
+            videoZoom = videoZoom,
+            videoPanX = videoPanX,
+            videoPanY = videoPanY,
+            onStageSizeChanged = { stageSize = it },
+            onResetZoom = {
+                videoZoom = 1f
+                videoPanX = 0f
+                videoPanY = 0f
+            },
+            onSpeedMenuExpandedChange = { speedMenuExpanded = it },
+            currentBrightnessProvider = { currentBrightness },
+            currentVolumeProvider = { readSystemVolumeFraction(audioManager) },
+            onSingleTap = { controlsVisible = !controlsVisible },
+            onDoubleTapLeft = {
+                viewModel.seekBy(-seekStepMs)
+                hudState = GestureHudState.TapAction("−${state.seekStepSeconds}s", isSeekForward = false)
+            },
+            onDoubleTapCenter = {
+                val playing = viewModel.togglePlayPause()
+                hudState = GestureHudState.TapAction(if (playing) "Play" else "Pause")
+            },
+            onDoubleTapRight = {
+                viewModel.seekBy(seekStepMs)
+                hudState = GestureHudState.TapAction("+${state.seekStepSeconds}s", isSeekForward = true)
+            },
+            onScrubStart = { viewModel.pausePlayback() },
+            onScrubUpdate = { target, delta ->
+                viewModel.seekTo(target)
+                viewModel.requestSeekPreview(target)
+                hudState = GestureHudState.Scrub(target, delta)
+            },
+            onScrubEnd = { wasPlaying ->
+                hudState = GestureHudState.None
+                viewModel.clearSeekPreview()
+                if (wasPlaying) viewModel.player.play()
+            },
+            onBrightnessChange = applyBrightness,
+            onVolumeChange = applyVolume,
+            onVerticalDragEnd = { hudState = GestureHudState.None },
+            onLongPressSpeedStart = viewModel::beginTemporarySpeedBoost,
+            onLongPressSpeedEnd = viewModel::endTemporarySpeedBoost,
+            onZoomPan = applyZoomPan,
+            onSliderScrubChange = { pos ->
+                isSliderScrubbing = true
+                sliderPositionMs = pos
+                viewModel.requestSeekPreview(pos)
+            },
+            onSliderScrubFinish = {
+                viewModel.seekTo(sliderPositionMs)
+                viewModel.clearSeekPreview()
+                isSliderScrubbing = false
+            },
+            onBack = onBack,
+            onMinimizeToMiniPlayer = {
+                if (viewModel.minimizeToMiniPlayer()) {
+                    onBack()
                 }
+            },
+            onEnterPip = enterPip,
+            onOpenTracks = { trackSheetOpen = true },
+            onOpenTools = { toolsSheetOpen = true },
+            onOpenCast = { castSheetOpen = true },
+            isInPip = isInPip,
+            isTabletopMode = metrics.isTabletopMode,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        if (useDockedSidebar && !isInPip) {
+            AnimatedVisibility(
+                visible = state.queueOpen,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                enter = slideInHorizontally(
+                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                    initialOffsetX = { it },
+                ) + fadeIn(tween(durationMillis = 180)),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+                    targetOffsetX = { it },
+                ) + fadeOut(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+            ) {
+                DockedExpressiveQueueSidebar(
+                    activeVideo = state.activeVideo,
+                    queueVideos = state.queueVideos,
+                    queueQuery = state.queueQuery,
+                    progressMap = state.progressMap,
+                    previewState = state.previewState,
+                    previewPlayer = viewModel.previewPlayer,
+                    listState = queueListState,
+                    width = metrics.queueSidebarWidth,
+                    onQueryChange = viewModel::onQueueQueryChange,
+                    onSelectVideo = viewModel::selectVideo,
+                    onEnsureThumbnail = viewModel::ensureThumbnail,
+                    onStartPreview = viewModel::startQueuePreview,
+                    onStopPreview = viewModel::stopQueuePreview,
+                    onBeginPreviewScrub = viewModel::beginQueuePreviewScrub,
+                    onScrubPreview = viewModel::scrubQueuePreview,
+                    onEndPreviewScrub = viewModel::endQueuePreviewScrub,
+                    onLocateActive = locateActiveInQueue,
+                    onClose = viewModel::closeQueue,
+                    modifier = Modifier
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(12.dp),
+                )
             }
         }
 
