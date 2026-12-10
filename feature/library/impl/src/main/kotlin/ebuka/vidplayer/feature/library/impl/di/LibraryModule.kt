@@ -28,8 +28,14 @@ val libraryFeatureModule = module {
             val navigator = get<Navigator>()
             LibraryScreen(
                 initialFolderId = key.folderId,
-                onOpenVideo = { video ->
-                    navigator.goTo(PlayerKey(videoId = video.id, sourceId = video.sourceId))
+                onOpenVideo = { video, startPositionMs ->
+                    navigator.goTo(
+                        PlayerKey(
+                            videoId = video.id,
+                            sourceId = video.sourceId,
+                            startPositionMs = startPositionMs,
+                        ),
+                    )
                 },
                 onOpenSources = {
                     navigator.goTo(SourcesKey)

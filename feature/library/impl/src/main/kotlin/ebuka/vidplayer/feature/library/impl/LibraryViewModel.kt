@@ -1,5 +1,6 @@
 package ebuka.vidplayer.feature.library.impl
 
+import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,12 +20,20 @@ import ebuka.vidplayer.core.model.PlaylistItem
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.model.VisualIndexDensity
+import ebuka.vidplayer.core.model.VisualIndexProgress
+import ebuka.vidplayer.core.model.VisualModelState
+import ebuka.vidplayer.core.model.VisualModelStatus
+import ebuka.vidplayer.core.model.VisualSearchHit
 import ebuka.vidplayer.core.player.MediaTechInspector
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
+import ebuka.vidplayer.core.search.VisualIndexCoordinator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -64,6 +73,15 @@ data class LibraryUiState(
     val inspectedTechInfo: MediaTechInfo? = null,
     val isInspectingTech: Boolean = false,
     val previewState: PreviewState = PreviewState(),
+    val visualModelState: VisualModelState = VisualModelState(),
+    val visualIndexProgress: VisualIndexProgress = VisualIndexProgress(),
+    val visualIndexDensity: VisualIndexDensity = VisualIndexDensity.BALANCED,
+    val visualIndexChargingOnly: Boolean = false,
+    val isVectorSearching: Boolean = false,
+    val visualQueryLabel: String? = null,
+    val visualQueryImageUri: String? = null,
+    val visualQueryBitmap: Bitmap? = null,
+    val visualSearchHits: Map<String, VisualSearchHit> = emptyMap(),
 )
 
 private data class QueryParams(
@@ -87,6 +105,15 @@ private data class LibraryLocalOverlay(
     val isInspectingTech: Boolean = false,
 )
 
+private data class VisualSearchRuntime(
+    val isSearching: Boolean = false,
+    val queryLabel: String? = null,
+    val queryImageUri: String? = null,
+    val queryBitmap: Bitmap? = null,
+    val hits: List<VisualSearchHit> = emptyList(),
+    val isExplicitVisualQuery: Boolean = false,
+)
+
 @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
 class LibraryViewModel(
     private val libraryRepository: LibraryRepository,
@@ -95,10 +122,14 @@ class LibraryViewModel(
     private val previewController: PreviewPlayerController,
     private val mediaTechInspector: MediaTechInspector,
     val vaultManager: BiometricVaultManager,
+    private val visualIndexCoordinator: VisualIndexCoordinator,
 ) : ViewModel() {
 
     private val rawQuery = MutableStateFlow("")
     private val localOverlay = MutableStateFlow(LibraryLocalOverlay())
+    private val visualSearchRuntime = MutableStateFlow(VisualSearchRuntime())
+    private var textVectorSearchJob: Job? = null
+    private var explicitVisualSearchJob: Job? = null
     private val inFlightThumbnails = Collections.synchronizedSet(HashSet<String>())
     private val failedThumbAttempts = Collections.synchronizedMap(HashMap<String, Pair<Int, Long>>())
 
@@ -178,11 +209,38 @@ class LibraryViewModel(
         val preview: PreviewState,
     )
 
+    private val allSourceVideosFlow = preferencesRepository.preferences
+        .flatMapLatest { prefs ->
+            libraryRepository.observeVideos(
+                sourceId = prefs.activeSourceId,
+                query = "",
+                sortField = prefs.sortField,
+                sortDirection = prefs.sortDirection,
+            )
+        }
+
+    private val visualBundleFlow = combine(
+        visualIndexCoordinator.modelState,
+        visualIndexCoordinator.indexProgress,
+        visualSearchRuntime,
+        allSourceVideosFlow,
+    ) { modelState, indexProgress, runtime, allSourceVideos ->
+        VisualBundleData(modelState, indexProgress, runtime, allSourceVideos)
+    }
+
+    private data class VisualBundleData(
+        val modelState: VisualModelState,
+        val indexProgress: VisualIndexProgress,
+        val runtime: VisualSearchRuntime,
+        val allSourceVideos: List<VideoItem>,
+    )
+
     val uiState: StateFlow<LibraryUiState> = combine(
         primaryDataFlow,
         secondaryDataFlow,
         rawQuery,
-    ) { primary, secondary, liveQuery ->
+        visualBundleFlow,
+    ) { primary, secondary, liveQuery, visual ->
         val sources = primary.sources
         val prefs = primary.prefs
         val unlockedIds = primary.unlockedIds
@@ -201,6 +259,44 @@ class LibraryViewModel(
             primary.videos.filter { it.sourceId !in lockedSourceIds }
         }
 
+        val allVisibleById = if (activeLocked) {
+            emptyMap()
+        } else {
+            visual.allSourceVideos
+                .asSequence()
+                .filter { it.sourceId !in lockedSourceIds }
+                .associateBy { it.id }
+        }
+
+        val visualRuntime = visual.runtime
+        val activeHitsMap = if (visualRuntime.hits.isNotEmpty() && !activeLocked) {
+            visualRuntime.hits.associateBy { it.videoId }
+        } else {
+            emptyMap()
+        }
+
+        val mergedVideos = when {
+            activeLocked -> emptyList()
+            visualRuntime.isExplicitVisualQuery -> {
+                visualRuntime.hits.mapNotNull { hit -> allVisibleById[hit.videoId] }
+            }
+            liveQuery.isNotBlank() && visualRuntime.hits.isNotEmpty() -> {
+                val seen = HashSet<String>(visibleRawVideos.size + visualRuntime.hits.size)
+                val out = ArrayList<VideoItem>(visibleRawVideos.size + visualRuntime.hits.size)
+                for (v in visibleRawVideos) {
+                    if (seen.add(v.id)) out += v
+                }
+                for (hit in visualRuntime.hits) {
+                    val matched = allVisibleById[hit.videoId]
+                    if (matched != null && seen.add(matched.id)) {
+                        out += matched
+                    }
+                }
+                out
+            }
+            else -> visibleRawVideos
+        }
+
         val visibleContinueWatching = secondary.continueWatching
             .filter { it.sourceId !in lockedSourceIds }
             .let { list ->
@@ -211,11 +307,12 @@ class LibraryViewModel(
         val (subfolders, displayedVideos) = if (
             prefs.libraryViewMode == LibraryViewMode.FOLDERS &&
             liveQuery.isBlank() &&
+            !visualRuntime.isExplicitVisualQuery &&
             !activeLocked
         ) {
-            buildFolderLevel(visibleRawVideos, folderPath)
+            buildFolderLevel(mergedVideos, folderPath)
         } else {
-            emptyList<FolderEntry>() to visibleRawVideos
+            emptyList<FolderEntry>() to mergedVideos
         }
 
         val selectedPlaylist = secondary.overlay.selectedPlaylistId?.let { id ->
@@ -247,6 +344,15 @@ class LibraryViewModel(
             inspectedTechInfo = secondary.overlay.inspectedTechInfo,
             isInspectingTech = secondary.overlay.isInspectingTech,
             previewState = secondary.preview,
+            visualModelState = visual.modelState,
+            visualIndexProgress = visual.indexProgress,
+            visualIndexDensity = prefs.visualIndexDensity,
+            visualIndexChargingOnly = prefs.visualIndexChargingOnly,
+            isVectorSearching = visualRuntime.isSearching,
+            visualQueryLabel = visualRuntime.queryLabel,
+            visualQueryImageUri = visualRuntime.queryImageUri,
+            visualQueryBitmap = visualRuntime.queryBitmap,
+            visualSearchHits = activeHitsMap,
         )
     }.flowOn(Dispatchers.Default)
         .stateIn(
@@ -254,6 +360,17 @@ class LibraryViewModel(
             started = SharingStarted.Eagerly,
             initialValue = LibraryUiState(),
         )
+
+    init {
+        viewModelScope.launch {
+            visualIndexCoordinator.pendingFrameQuery.collect { pending ->
+                if (pending != null) {
+                    val consumed = visualIndexCoordinator.consumePendingFrameQuery() ?: return@collect
+                    runBitmapVisualSearch(consumed.label, consumed.bitmap, consumed.excludeVideoId)
+                }
+            }
+        }
+    }
 
     private fun buildFolderLevel(
         videos: List<VideoItem>,
@@ -523,6 +640,172 @@ class LibraryViewModel(
 
     fun onQueryChange(value: String) {
         rawQuery.value = value
+        if (visualSearchRuntime.value.isExplicitVisualQuery && value.isNotEmpty()) {
+            onClearVisualQuery()
+        }
+        textVectorSearchJob?.cancel()
+        val trimmed = value.trim()
+        if (trimmed.length < 2) {
+            if (!visualSearchRuntime.value.isExplicitVisualQuery) {
+                visualSearchRuntime.value = VisualSearchRuntime()
+            }
+            return
+        }
+        val currentState = uiState.value
+        if (
+            currentState.visualModelState.status != VisualModelStatus.READY ||
+            currentState.visualIndexProgress.totalEmbeddings <= 0
+        ) {
+            return
+        }
+        textVectorSearchJob = viewModelScope.launch {
+            delay(320L)
+            visualSearchRuntime.update { it.copy(isSearching = true) }
+            val lockedIds = computeLockedSourceIds()
+            val hits = visualIndexCoordinator.searchByText(
+                query = trimmed,
+                activeSourceId = uiState.value.activeSourceId,
+                lockedSourceIds = lockedIds,
+            )
+            if (rawQuery.value.trim() == trimmed && !visualSearchRuntime.value.isExplicitVisualQuery) {
+                visualSearchRuntime.value = VisualSearchRuntime(
+                    isSearching = false,
+                    hits = hits,
+                    isExplicitVisualQuery = false,
+                )
+            }
+        }
+    }
+
+    fun onSearchByImage(uri: Uri) {
+        if (uiState.value.visualModelState.status != VisualModelStatus.READY) {
+            localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
+            return
+        }
+        if (uiState.value.visualIndexProgress.totalEmbeddings <= 0) {
+            localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
+            return
+        }
+        textVectorSearchJob?.cancel()
+        explicitVisualSearchJob?.cancel()
+        rawQuery.value = ""
+        explicitVisualSearchJob = viewModelScope.launch {
+            visualSearchRuntime.value = VisualSearchRuntime(
+                isSearching = true,
+                queryLabel = "Photo search",
+                queryImageUri = uri.toString(),
+                isExplicitVisualQuery = true,
+            )
+            val hits = visualIndexCoordinator.searchByImageUri(
+                imageUri = uri,
+                activeSourceId = uiState.value.activeSourceId,
+                lockedSourceIds = computeLockedSourceIds(),
+            )
+            visualSearchRuntime.update {
+                it.copy(isSearching = false, hits = hits)
+            }
+        }
+    }
+
+    fun onFindSimilarVideo(video: VideoItem) {
+        if (uiState.value.visualModelState.status != VisualModelStatus.READY) {
+            localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
+            return
+        }
+        if (uiState.value.visualIndexProgress.totalEmbeddings <= 0) {
+            localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
+            return
+        }
+        onCloseInspect()
+        textVectorSearchJob?.cancel()
+        explicitVisualSearchJob?.cancel()
+        rawQuery.value = ""
+        explicitVisualSearchJob = viewModelScope.launch {
+            visualSearchRuntime.value = VisualSearchRuntime(
+                isSearching = true,
+                queryLabel = "Similar to ${video.title}",
+                queryImageUri = video.thumbnailPath,
+                isExplicitVisualQuery = true,
+            )
+            val hits = visualIndexCoordinator.searchSimilarToVideo(
+                videoId = video.id,
+                fallbackThumbnailPath = video.thumbnailPath,
+                activeSourceId = uiState.value.activeSourceId,
+                lockedSourceIds = computeLockedSourceIds(),
+            )
+            visualSearchRuntime.update {
+                it.copy(isSearching = false, hits = hits)
+            }
+        }
+    }
+
+    private fun runBitmapVisualSearch(label: String, bitmap: Bitmap, excludeVideoId: String?) {
+        textVectorSearchJob?.cancel()
+        explicitVisualSearchJob?.cancel()
+        rawQuery.value = ""
+        explicitVisualSearchJob = viewModelScope.launch {
+            visualSearchRuntime.value = VisualSearchRuntime(
+                isSearching = true,
+                queryLabel = label,
+                queryBitmap = bitmap,
+                isExplicitVisualQuery = true,
+            )
+            val hits = visualIndexCoordinator.searchByBitmap(
+                bitmap = bitmap,
+                activeSourceId = uiState.value.activeSourceId,
+                lockedSourceIds = computeLockedSourceIds(),
+                excludeVideoId = excludeVideoId,
+            )
+            visualSearchRuntime.update {
+                it.copy(isSearching = false, hits = hits)
+            }
+        }
+    }
+
+    fun onClearVisualQuery() {
+        textVectorSearchJob?.cancel()
+        explicitVisualSearchJob?.cancel()
+        visualSearchRuntime.value = VisualSearchRuntime()
+    }
+
+    fun onDownloadVisualModel() {
+        visualIndexCoordinator.downloadModelAndStartIndexing()
+    }
+
+    fun onCancelVisualModelDownload() {
+        visualIndexCoordinator.cancelModelDownload()
+    }
+
+    fun onDeleteVisualModel() {
+        onClearVisualQuery()
+        visualIndexCoordinator.deleteModelAndIndex()
+    }
+
+    fun onStartVisualIndexing(forceReindex: Boolean) {
+        visualIndexCoordinator.scheduleIndexing(
+            forceReindex = forceReindex,
+            ignoreChargingConstraint = true,
+        )
+    }
+
+    fun onPauseVisualIndexing() {
+        visualIndexCoordinator.pauseIndexing()
+    }
+
+    fun onSetVisualIndexDensity(density: VisualIndexDensity) {
+        viewModelScope.launch { preferencesRepository.setVisualIndexDensity(density) }
+    }
+
+    fun onSetVisualIndexChargingOnly(chargingOnly: Boolean) {
+        viewModelScope.launch { preferencesRepository.setVisualIndexChargingOnly(chargingOnly) }
+    }
+
+    private fun computeLockedSourceIds(): Set<String> {
+        val state = uiState.value
+        val unlocked = vaultManager.unlockedSourceIds.value
+        return state.sources
+            .filter { it.isLocked && it.id !in unlocked }
+            .mapTo(HashSet()) { it.id }
     }
 
     fun onSortFieldChange(field: SortField) {

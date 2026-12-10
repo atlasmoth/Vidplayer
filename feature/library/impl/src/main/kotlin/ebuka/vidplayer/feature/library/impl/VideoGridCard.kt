@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -59,6 +60,7 @@ import androidx.media3.ui.compose.SURFACE_TYPE_TEXTURE_VIEW
 import coil3.compose.AsyncImage
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.model.VisualSearchHit
 import ebuka.vidplayer.core.player.PreviewState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -73,6 +75,7 @@ fun VideoGridCard(
     isPreviewing: Boolean,
     previewPlayer: Player?,
     previewState: PreviewState,
+    visualHit: VisualSearchHit? = null,
     onOpen: () -> Unit,
     onInspect: () -> Unit = {},
     onToggleFavorite: () -> Unit = {},
@@ -203,6 +206,23 @@ fun VideoGridCard(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                if (!showLiveVideo && visualHit != null) {
+                    VisualMatchBadge(
+                        hit = visualHit,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp),
+                    )
+                }
+
+                if (!showLiveVideo && visualHit != null) {
+                    VisualMatchBadge(
+                        hit = visualHit,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp),
+                    )
+                }
 
                 if (showLiveVideo) {
                     PlayerSurface(
@@ -245,6 +265,15 @@ fun VideoGridCard(
                     if (video.sizeBytes > 0L) {
                         OverlayBadge(text = VideoFormats.formatBytes(video.sizeBytes))
                     }
+                }
+
+                if (!showLiveVideo && visualHit != null) {
+                    VisualMatchBadge(
+                        hit = visualHit,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp),
+                    )
                 }
 
                 if (showLiveVideo) {
@@ -386,6 +415,42 @@ fun VideoGridCard(
 }
 
 @Composable
+private fun VisualMatchBadge(
+    hit: VisualSearchHit,
+    modifier: Modifier = Modifier,
+) {
+    val pct = (hit.score * 100f).toInt().coerceIn(1, 99)
+    val label = if (hit.isVisualMatch && hit.matchedTimestampMs > 0L) {
+        "${VideoFormats.formatDurationMs(hit.matchedTimestampMs)} · $pct%"
+    } else {
+        "$pct% match"
+    }
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
+        contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.AutoAwesome,
+                contentDescription = null,
+                modifier = Modifier.size(11.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+            )
+        }
+    }
+}
+
+@Composable
 private fun OverlayBadge(text: String) {
     Surface(
         shape = RoundedCornerShape(7.dp),
@@ -410,6 +475,7 @@ fun VideoListRow(
     isPreviewing: Boolean,
     previewPlayer: Player?,
     previewState: PreviewState,
+    visualHit: VisualSearchHit? = null,
     onOpen: () -> Unit,
     onInspect: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -540,6 +606,23 @@ fun VideoListRow(
                         modifier = Modifier.fillMaxSize(),
                     )
                 }
+                if (!showLiveVideo && visualHit != null) {
+                    VisualMatchBadge(
+                        hit = visualHit,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(4.dp),
+                    )
+                }
+                if (!showLiveVideo && visualHit != null) {
+                    VisualMatchBadge(
+                        hit = visualHit,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(8.dp),
+                    )
+                }
+
                 if (showLiveVideo) {
                     PlayerSurface(
                         player = previewPlayer,

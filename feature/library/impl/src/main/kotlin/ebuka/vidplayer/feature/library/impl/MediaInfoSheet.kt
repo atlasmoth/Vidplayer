@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Favorite
@@ -70,6 +71,7 @@ fun MediaInfoSheet(
     playlists: List<PlaylistItem>,
     activePlaylistId: String?,
     onToggleFavorite: () -> Unit,
+    onFindSimilar: (() -> Unit)? = null,
     onAddToPlaylist: (playlistId: String, playlistName: String) -> Unit,
     onCreatePlaylistWithVideo: (playlistName: String) -> Unit,
     onRemoveFromCurrentPlaylist: (() -> Unit)?,
@@ -155,6 +157,18 @@ fun MediaInfoSheet(
                         ) {
                             Icon(Icons.Rounded.Share, contentDescription = "Share", modifier = Modifier.size(18.dp))
                         }
+                    }
+                }
+                if (onFindSimilar != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = onFindSimilar,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Find visually similar videos")
                     }
                 }
             }
