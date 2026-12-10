@@ -1,5 +1,13 @@
 package ebuka.vidplayer.core.designsystem.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,9 +22,13 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -211,6 +223,45 @@ fun ExpressiveVerticalGauge(
                 text = "${(clamped * 100f).roundToInt()}%",
                 style = MaterialTheme.typography.labelLarge,
                 color = Color.White,
+            )
+        }
+    }
+}
+
+@Composable
+fun ExpressiveScrollToTopFab(
+    visible: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = scaleIn(
+            animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+            initialScale = 0.72f,
+        ) + fadeIn(tween(durationMillis = 150)),
+        exit = scaleOut(
+            animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+            targetScale = 0.76f,
+        ) + fadeOut(tween(durationMillis = 140)),
+    ) {
+        FloatingActionButton(
+            onClick = onClick,
+            shape = RoundedCornerShape(if (compact) 15.dp else 18.dp),
+            containerColor = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 6.dp,
+                pressedElevation = 10.dp,
+            ),
+            modifier = Modifier.size(if (compact) 44.dp else 52.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.KeyboardArrowUp,
+                contentDescription = "Back to top",
+                modifier = Modifier.size(if (compact) 22.dp else 26.dp),
             )
         }
     }
