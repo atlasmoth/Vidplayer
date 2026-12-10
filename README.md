@@ -1,6 +1,43 @@
-# Vidplayer
+<p align="center">
+  <img src="docs/media/hero-banner.png" alt="Vidplayer — Cinema-grade Android video player with on-device EmbeddingGemma 2 visual search and offline AI voice packs" width="100%" />
+</p>
 
-A modern, multi-module Android video player built in Kotlin with **Material 3 Expressive**, **Media3 (ExoPlayer 3)**, **Navigation 3**, **ObjectBox HNSW**, **LiteRT-LM**, **Sherpa-ONNX**, **Koin**, **Room**, **Ktor 3**, **WorkManager**, and **Coil 3**. Designed for candybar phones, foldables (including Tabletop/Flex mode), and wide tablets.
+<h1 align="center">Vidplayer</h1>
+
+<p align="center">
+  <strong>A flagship, multi-module Android video player with Material 3 Expressive UI, Media3 (ExoPlayer 3), on-device multimodal visual search, and 100% offline speech &amp; AI voice dubbing.</strong>
+</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-FFB784?style=for-the-badge" alt="Apache 2.0 License" /></a>
+  <img src="https://img.shields.io/badge/Kotlin-2.5.0-7F52FF?style=for-the-badge&logo=kotlin&logoColor=white" alt="Kotlin 2.5.0" />
+  <img src="https://img.shields.io/badge/Material%203-Expressive-CBBFFF?style=for-the-badge&logo=materialdesign&logoColor=141218" alt="Material 3 Expressive" />
+  <img src="https://img.shields.io/badge/Media3-1.11.1-3DDC84?style=for-the-badge&logo=android&logoColor=141218" alt="Media3 1.11.1" />
+  <img src="https://img.shields.io/badge/On--Device%20AI-EmbeddingGemma%202%20%2B%20Sherpa--ONNX-FFB784?style=for-the-badge" alt="On-Device AI" />
+</p>
+
+Built for candybar phones, foldables (including Tabletop/Flex mode), and wide tablets using **Navigation 3**, **ObjectBox HNSW**, **LiteRT-LM**, **Sherpa-ONNX**, **Koin**, **Room**, **Ktor 3**, **WorkManager**, and **Coil 3**.
+
+## Visual Tour
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/library-grid.png" alt="Adaptive Material 3 Expressive Library Grid" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/theater-queue.png" alt="Theater Mode with OLED Ambient Glow and Docked Expressive Queue Sidebar" width="100%" />
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/ai-hub.png" alt="Smart Visual Search Hub powered by LiteRT-LM EmbeddingGemma 2 and ObjectBox HNSW" width="100%" />
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/offline-speech.png" alt="Offline AI Subtitles via Moonshine STT and Live AI Subtitle Dubbing via Gradium Pocket TTS & Kokoro" width="100%" />
+    </td>
+  </tr>
+</table>
 
 ## Highlights
 
@@ -88,3 +125,7 @@ Then build the bundle:
 ```bash
 ./gradlew :app:bundleRelease
 ```
+
+## License
+
+Licensed under the [Apache License 2.0](LICENSE).
