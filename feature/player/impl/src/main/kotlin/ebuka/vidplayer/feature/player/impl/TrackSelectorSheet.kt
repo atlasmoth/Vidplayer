@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,30 +21,40 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Audiotrack
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ClosedCaptionDisabled
 import androidx.compose.material.icons.rounded.CloudDownload
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FileOpen
+import androidx.compose.material.icons.rounded.Mic
+import androidx.compose.material.icons.rounded.RecordVoiceOver
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material.icons.rounded.TextFields
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -68,8 +79,13 @@ import androidx.compose.ui.unit.sp
 import androidx.media3.common.text.Cue
 import ebuka.vidplayer.core.model.AudioTrackOption
 import ebuka.vidplayer.core.model.RemoteSubtitleResult
+import ebuka.vidplayer.core.model.SpeechPackId
+import ebuka.vidplayer.core.model.SpeechPackState
+import ebuka.vidplayer.core.model.SpeechPackStatus
+import ebuka.vidplayer.core.model.SubtitleGenerationState
 import ebuka.vidplayer.core.model.SubtitleStyleConfig
 import ebuka.vidplayer.core.model.SubtitleTrackOption
+import ebuka.vidplayer.core.model.VoicePackOption
 import kotlin.math.roundToInt
 
 @Composable
@@ -158,9 +174,20 @@ fun TrackSelectorSheet(
     onlineSubtitles: List<RemoteSubtitleResult> = emptyList(),
     isSearchingSubtitles: Boolean = false,
     subtitleSearchError: String? = null,
+    speechPacks: Map<SpeechPackId, SpeechPackState> = emptyMap(),
+    availableVoices: List<VoicePackOption> = emptyList(),
+    subtitleGenerationState: SubtitleGenerationState = SubtitleGenerationState(),
+    aiDubEnabled: Boolean = false,
+    aiDubVoiceId: String = "",
     onSelectAudio: (groupIndex: Int, trackIndex: Int) -> Unit,
     onSelectSubtitle: (groupIndex: Int?, trackIndex: Int?) -> Unit,
     onPickExternalSubtitle: () -> Unit,
+    onGenerateOfflineSubtitles: () -> Unit = {},
+    onDownloadSpeechPack: (SpeechPackId) -> Unit = {},
+    onCancelSpeechPackDownload: (SpeechPackId) -> Unit = {},
+    onToggleAiDub: (Boolean) -> Unit = {},
+    onSelectAiDubVoice: (String) -> Unit = {},
+    onCloneCustomVoice: () -> Unit = {},
     onSearchOnlineSubtitles: (String) -> Unit = {},
     onDownloadOnlineSubtitle: (RemoteSubtitleResult) -> Unit = {},
     onSubtitleFontScaleChange: (Float) -> Unit,
@@ -279,6 +306,253 @@ fun TrackSelectorSheet(
                         onDismiss()
                     },
                 )
+            }
+
+            item(key = "offline_ai_subtitles") {
+                val sttState = speechPacks[SpeechPackId.STT_MOONSHINE] ?: SpeechPackState(SpeechPackId.STT_MOONSHINE)
+                Spacer(Modifier.height(4.dp))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.28f),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                            Text(
+                                text = "Offline AI Subtitles & Quote Search",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        when {
+                            subtitleGenerationState.isGenerating -> {
+                                Text(
+                                    text = subtitleGenerationState.statusLabel ?: "Transcribing audio offline…",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                LinearProgressIndicator(
+                                    progress = { subtitleGenerationState.progressFraction },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                )
+                            }
+                            sttState.status == SpeechPackStatus.DOWNLOADING || sttState.status == SpeechPackStatus.EXTRACTING -> {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = if (sttState.status == SpeechPackStatus.EXTRACTING) "Extracting Moonshine…" else "Downloading Moonshine (${(sttState.progress * 100).roundToInt()}%)…",
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                    TextButton(onClick = { onCancelSpeechPackDownload(SpeechPackId.STT_MOONSHINE) }) {
+                                        Text("Cancel")
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { sttState.progress },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    color = MaterialTheme.colorScheme.tertiary,
+                                )
+                            }
+                            sttState.status == SpeechPackStatus.READY -> {
+                                Button(
+                                    onClick = onGenerateOfflineSubtitles,
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Generate offline subtitles for this video")
+                                }
+                            }
+                            else -> {
+                                Text(
+                                    text = "Transcribe any video offline with Moonshine (28 MB) & index spoken quotes for instant search.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                FilledTonalButton(
+                                    onClick = { onDownloadSpeechPack(SpeechPackId.STT_MOONSHINE) },
+                                    shape = CircleShape,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Download Moonshine STT (28 MB)")
+                                }
+                            }
+                        }
+                        if (!subtitleGenerationState.errorMessage.isNullOrBlank()) {
+                            Text(
+                                text = subtitleGenerationState.errorMessage!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "ai_voice_dubbing") {
+                val pocketState = speechPacks[SpeechPackId.TTS_POCKET] ?: SpeechPackState(SpeechPackId.TTS_POCKET)
+                val kokoroState = speechPacks[SpeechPackId.TTS_KOKORO] ?: SpeechPackState(SpeechPackId.TTS_KOKORO)
+                Spacer(Modifier.height(4.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Spacer(Modifier.height(8.dp))
+                SectionHeader(
+                    icon = Icons.Rounded.RecordVoiceOver,
+                    title = "OFFLINE AI DUBBING & VOICE PACKS",
+                )
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text("Live AI subtitle dubbing", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Ducks original audio and speaks active subtitles offline",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Switch(
+                                checked = aiDubEnabled,
+                                onCheckedChange = onToggleAiDub,
+                            )
+                        }
+
+                        if (availableVoices.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                availableVoices.forEach { voice ->
+                                    FilterChip(
+                                        selected = aiDubVoiceId == voice.id,
+                                        onClick = { onSelectAiDubVoice(voice.id) },
+                                        label = { Text(voice.displayName, maxLines = 1) },
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            when (pocketState.status) {
+                                SpeechPackStatus.READY -> {
+                                    FilledTonalButton(
+                                        onClick = onCloneCustomVoice,
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Clone voice", maxLines = 1)
+                                    }
+                                }
+                                SpeechPackStatus.DOWNLOADING, SpeechPackStatus.EXTRACTING -> {
+                                    FilledTonalButton(
+                                        onClick = { onCancelSpeechPackDownload(SpeechPackId.TTS_POCKET) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Pocket ${(pocketState.progress * 100).roundToInt()}%", maxLines = 1)
+                                    }
+                                }
+                                else -> {
+                                    FilledTonalButton(
+                                        onClick = { onDownloadSpeechPack(SpeechPackId.TTS_POCKET) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Pocket TTS (93M)", maxLines = 1)
+                                    }
+                                }
+                            }
+
+                            when (kokoroState.status) {
+                                SpeechPackStatus.READY -> {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.Center,
+                                            verticalAlignment = Alignment.CenterVertically,
+                                        ) {
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("11 Kokoro voices", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                        }
+                                    }
+                                }
+                                SpeechPackStatus.DOWNLOADING, SpeechPackStatus.EXTRACTING -> {
+                                    FilledTonalButton(
+                                        onClick = { onCancelSpeechPackDownload(SpeechPackId.TTS_KOKORO) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f),
+                                    ) {
+                                        Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Kokoro ${(kokoroState.progress * 100).roundToInt()}%", maxLines = 1)
+                                    }
+                                }
+                                else -> {
+                                    FilledTonalButton(
+                                        onClick = { onDownloadSpeechPack(SpeechPackId.TTS_KOKORO) },
+                                        shape = CircleShape,
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                    ) {
+                                        Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Kokoro 11 (98M)", maxLines = 1)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             item(key = "online_subtitles") {

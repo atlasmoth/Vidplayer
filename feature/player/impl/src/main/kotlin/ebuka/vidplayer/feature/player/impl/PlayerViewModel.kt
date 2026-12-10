@@ -41,12 +41,16 @@ import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.RemoteSubtitleResult
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.SleepTimerMode
+import ebuka.vidplayer.core.model.SpeechPackId
+import ebuka.vidplayer.core.model.SpeechPackState
+import ebuka.vidplayer.core.model.SubtitleGenerationState
 import ebuka.vidplayer.core.model.SubtitleStyleConfig
 import ebuka.vidplayer.core.model.SubtitleTrackOption
 import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VideoTransformState
+import ebuka.vidplayer.core.model.VoicePackOption
 import ebuka.vidplayer.core.player.AmbientGlowPalette
 import ebuka.vidplayer.core.player.AmbientGlowSampler
 import ebuka.vidplayer.core.player.AudioEnhancerController
@@ -68,7 +72,11 @@ import ebuka.vidplayer.core.player.VideoClipExporter
 import ebuka.vidplayer.core.player.VidplayerMediaFactory
 import ebuka.vidplayer.core.search.PlaybackYieldSignal
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
+import ebuka.vidplayer.core.search.speech.AiDubController
+import ebuka.vidplayer.core.search.speech.OfflineSubtitleGenerator
+import ebuka.vidplayer.core.search.speech.SpeechModelManager
 import ebuka.vidplayer.feature.player.api.PlayerKey
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -155,6 +163,8 @@ data class PlayerUiState(
     val queueVideos: List<VideoItem> = emptyList(),
     val progressMap: Map<String, PlaybackProgress> = emptyMap(),
     val previewState: PreviewState = PreviewState(),
+    val aiDubEnabled: Boolean = false,
+    val aiDubVoiceId: String = "kokoro_af_bella",
 )
 
 private data class PlaybackSnapshot(
@@ -224,6 +234,9 @@ class PlayerViewModel(
     private val castController: CastController,
     private val playbackYieldSignal: PlaybackYieldSignal,
     private val visualIndexCoordinator: VisualIndexCoordinator,
+    private val speechModelManager: SpeechModelManager,
+    private val offlineSubtitleGenerator: OfflineSubtitleGenerator,
+    private val aiDubController: AiDubController,
 ) : ViewModel() {
 
     private var _player: ExoPlayer = mediaFactory.createMainPlayer(
@@ -245,6 +258,12 @@ class PlayerViewModel(
         get() = previewController.activePlayer
 
     private val snapshot = MutableStateFlow(PlaybackSnapshot())
+    private val _subtitleGenerationState = MutableStateFlow(SubtitleGenerationState())
+    val subtitleGenerationState: StateFlow<SubtitleGenerationState> = _subtitleGenerationState.asStateFlow()
+    val speechPacks: StateFlow<Map<SpeechPackId, SpeechPackState>> = speechModelManager.packs
+    val availableVoices: StateFlow<List<VoicePackOption>> = speechModelManager.availableVoices
+    private var subtitleGenJob: Job? = null
+    private var audioDuckedForDub = false
     private val queueQuery = MutableStateFlow("")
     private val activeSourceId = MutableStateFlow<String?>(null)
     private val inFlightThumbnails = Collections.synchronizedSet(HashSet<String>())
@@ -431,6 +450,8 @@ class PlayerViewModel(
             queueVideos = queue,
             progressMap = secondary.progressMap,
             previewState = secondary.preview,
+            aiDubEnabled = prefs.aiDubEnabled,
+            aiDubVoiceId = prefs.aiDubVoiceId,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -450,6 +471,7 @@ class PlayerViewModel(
             if (isPlaying) {
                 player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
             } else {
+                aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
                 persistCurrentProgress()
             }
             pushLiveNotification(force = true)
@@ -514,11 +536,13 @@ class PlayerViewModel(
             val delayMs = snapshot.value.subtitleDelayMs
             if (delayMs <= 0L) {
                 snapshot.update { it.copy(activeCues = cueGroup.cues) }
+                triggerAiDubIfNeeded(cueGroup.cues)
             } else {
                 val cuesCopy = cueGroup.cues
                 val job = viewModelScope.launch {
                     delay(delayMs)
                     snapshot.update { it.copy(activeCues = cuesCopy) }
+                    triggerAiDubIfNeeded(cuesCopy)
                 }
                 pendingCueJobs.add(job)
                 job.invokeOnCompletion { pendingCueJobs.remove(job) }
@@ -604,7 +628,9 @@ class PlayerViewModel(
         }
         viewModelScope.launch {
             persistCurrentProgress()
-            previewController.stopPreview()
+            subtitleGenJob?.cancel()
+        aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
+        previewController.stopPreview()
             snapshot.update { it.copy(queueOpen = false, resumedFromMs = 0L, errorMessage = null) }
             loadedKey = PlayerKey(videoId = video.id, sourceId = video.sourceId)
             openVideoInternal(video)
@@ -716,7 +742,10 @@ class PlayerViewModel(
         pushLiveNotification(force = true)
 
         chapterJob = viewModelScope.launch {
-            val found = chapterExtractor.extractChapters(video.uri, video.durationMs)
+            val embedded = chapterExtractor.extractChapters(video.uri, video.durationMs)
+            val found = embedded.ifEmpty {
+                visualIndexCoordinator.extractVisualSceneChapters(video.id, video.durationMs)
+            }
             if (snapshot.value.activeVideo?.id == video.id) {
                 snapshot.update { it.copy(chapters = found) }
             }
@@ -960,6 +989,136 @@ class PlayerViewModel(
                 },
             )
         }
+    }
+
+    fun generateOfflineSubtitles() {
+        val video = snapshot.value.activeVideo ?: return
+        if (!speechModelManager.isPackReady(SpeechPackId.STT_MOONSHINE)) {
+            speechModelManager.schedulePackDownload(SpeechPackId.STT_MOONSHINE)
+            showTransientBanner("Downloading Moonshine subtitle model (28 MB)…")
+            return
+        }
+        if (subtitleGenJob?.isActive == true) return
+        subtitleGenJob = viewModelScope.launch {
+            _subtitleGenerationState.value = SubtitleGenerationState(
+                isGenerating = true,
+                progressFraction = 0.02f,
+                statusLabel = "Preparing offline transcription…",
+            )
+            offlineSubtitleGenerator.generateSubtitles(video) { fraction, label ->
+                _subtitleGenerationState.update {
+                    it.copy(isGenerating = true, progressFraction = fraction, statusLabel = label)
+                }
+            }.fold(
+                onSuccess = { srtUri ->
+                    _subtitleGenerationState.value = SubtitleGenerationState(
+                        isGenerating = false,
+                        progressFraction = 1f,
+                        statusLabel = "Subtitles ready & indexed",
+                        lastGeneratedPath = srtUri.toString(),
+                    )
+                    addExternalSubtitle(srtUri)
+                    showTransientBanner("Offline subtitles ready & searchable")
+                },
+                onFailure = { err ->
+                    _subtitleGenerationState.value = SubtitleGenerationState(
+                        isGenerating = false,
+                        errorMessage = err.message ?: "Offline transcription failed",
+                    )
+                    showTransientBanner(err.message ?: "Subtitle generation failed")
+                },
+            )
+        }
+    }
+
+    fun downloadSpeechPack(packId: SpeechPackId) {
+        speechModelManager.schedulePackDownload(packId)
+        showTransientBanner("Downloading ${packId.displayName}…")
+    }
+
+    fun cancelSpeechPackDownload(packId: SpeechPackId) {
+        speechModelManager.cancelPackDownload(packId)
+    }
+
+    fun deleteSpeechPack(packId: SpeechPackId) {
+        if (packId == SpeechPackId.TTS_POCKET || packId == SpeechPackId.TTS_KOKORO) {
+            aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
+        }
+        speechModelManager.deletePack(packId)
+        showTransientBanner("Removed ${packId.displayName}")
+    }
+
+    fun setAiDubEnabled(enabled: Boolean) {
+        if (!enabled) {
+            aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
+        } else if (availableVoices.value.isEmpty()) {
+            showTransientBanner("Download Pocket TTS or Kokoro voices below first")
+            return
+        }
+        viewModelScope.launch { preferencesRepository.setAiDubEnabled(enabled) }
+        showTransientBanner(if (enabled) "Offline AI subtitle dubbing ON" else "AI dubbing off")
+    }
+
+    fun selectAiDubVoice(voiceId: String) {
+        viewModelScope.launch { preferencesRepository.setAiDubVoiceId(voiceId) }
+        val name = availableVoices.value.firstOrNull { it.id == voiceId }?.displayName ?: "Voice"
+        showTransientBanner("Dub voice: $name")
+    }
+
+    fun importCustomVoiceClip(uri: Uri, name: String) {
+        showTransientBanner("Cloning voice sample…")
+        viewModelScope.launch {
+            speechModelManager.importCustomVoiceClip(uri, name).fold(
+                onSuccess = { voice ->
+                    preferencesRepository.setAiDubVoiceId(voice.id)
+                    showTransientBanner("Cloned voice \"${voice.displayName}\" ready")
+                },
+                onFailure = { err ->
+                    showTransientBanner(err.message ?: "Could not import voice sample")
+                },
+            )
+        }
+    }
+
+    fun handoffToLanServer() {
+        val video = snapshot.value.activeVideo ?: return
+        val posMs = player.currentPosition.coerceAtLeast(0L)
+        viewModelScope.launch {
+            libraryRepository.handoffVideoToVidsServer(video, posMs).fold(
+                onSuccess = { serverName ->
+                    if (player.isPlaying) player.pause()
+                    showTransientBanner("Handed off to $serverName at ${VideoFormats.formatDurationMs(posMs)}")
+                },
+                onFailure = { err ->
+                    showTransientBanner(err.message ?: "Could not hand off to Vids server")
+                },
+            )
+        }
+    }
+
+    private fun triggerAiDubIfNeeded(cues: List<Cue>) {
+        if (!uiState.value.aiDubEnabled || !player.isPlaying) return
+        val text = cues.mapNotNull { it.text?.toString()?.trim() }
+            .filter { it.isNotEmpty() }
+            .joinToString(" ")
+        if (text.isBlank()) return
+        val voices = availableVoices.value
+        val selected = voices.firstOrNull { it.id == uiState.value.aiDubVoiceId }
+            ?: voices.firstOrNull()
+            ?: return
+        aiDubController.speakSubtitle(
+            rawCueText = text,
+            voice = selected,
+            speed = uiState.value.playbackSpeed.coerceIn(0.85f, 1.4f),
+        ) { ducked ->
+            mainHandler.post { applyDubDucking(ducked) }
+        }
+    }
+
+    private fun applyDubDucking(ducked: Boolean) {
+        audioDuckedForDub = ducked
+        val base = if (uiState.value.muted) 0f else uiState.value.playerVolume
+        _player.volume = if (ducked) (base * 0.22f) else base
     }
 
     fun downloadOnlineSubtitle(result: RemoteSubtitleResult) {
@@ -1497,6 +1656,8 @@ class PlayerViewModel(
     }
 
     fun closeQueue() {
+        subtitleGenJob?.cancel()
+        aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
         previewController.stopPreview()
         snapshot.update { it.copy(queueOpen = false) }
     }
@@ -1760,6 +1921,8 @@ class PlayerViewModel(
         if (!closing) {
             prepareForClose()
         }
+        subtitleGenJob?.cancel()
+        aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
         previewController.stopPreview()
         audioEnhancer.release()
         equalizerController.release()

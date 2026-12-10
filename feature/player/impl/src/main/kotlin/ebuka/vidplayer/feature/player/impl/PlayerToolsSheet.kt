@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCut
+import androidx.compose.material.icons.rounded.CastConnected
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Equalizer
 import androidx.compose.material.icons.rounded.Flip
@@ -118,6 +119,7 @@ fun PlayerToolsSheet(
     onStepFrameForward: () -> Unit,
     onCaptureFrame: () -> Unit,
     onFindSimilarScene: () -> Unit = {},
+    onHandoffToLan: () -> Unit = {},
     onAddBookmark: (String) -> Unit,
     onJumpToBookmark: (VideoBookmark) -> Unit,
     onDeleteBookmark: (String) -> Unit,
@@ -218,17 +220,36 @@ fun PlayerToolsSheet(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
-                OutlinedButton(
-                    onClick = {
-                        onDismiss()
-                        onFindSimilarScene()
-                    },
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = CircleShape,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text("Find similar scenes in library")
+                    OutlinedButton(
+                        onClick = {
+                            onDismiss()
+                            onFindSimilarScene()
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Similar scenes", maxLines = 1)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            onHandoffToLan()
+                            onDismiss()
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                    ) {
+                        Icon(Icons.Rounded.CastConnected, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("LAN handoff", maxLines = 1)
+                    }
                 }
             }
 

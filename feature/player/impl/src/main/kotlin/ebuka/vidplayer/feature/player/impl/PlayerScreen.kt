@@ -171,6 +171,9 @@ fun PlayerScreen(
     viewModel: PlayerViewModel = koinViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val speechPacks by viewModel.speechPacks.collectAsStateWithLifecycle()
+    val availableVoices by viewModel.availableVoices.collectAsStateWithLifecycle()
+    val subtitleGenerationState by viewModel.subtitleGenerationState.collectAsStateWithLifecycle()
     val metrics = rememberAdaptiveMetrics()
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
@@ -207,6 +210,15 @@ fun PlayerScreen(
     ) { uri ->
         if (uri != null) {
             viewModel.addExternalSubtitle(uri)
+        }
+    }
+
+    val voiceSamplePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            val label = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Custom voice"
+            viewModel.importCustomVoiceClip(uri, label)
         }
     }
 
@@ -657,6 +669,11 @@ fun PlayerScreen(
                 onlineSubtitles = state.onlineSubtitles,
                 isSearchingSubtitles = state.isSearchingSubtitles,
                 subtitleSearchError = state.subtitleSearchError,
+                speechPacks = speechPacks,
+                availableVoices = availableVoices,
+                subtitleGenerationState = subtitleGenerationState,
+                aiDubEnabled = state.aiDubEnabled,
+                aiDubVoiceId = state.aiDubVoiceId,
                 onSelectAudio = viewModel::selectAudioTrack,
                 onSelectSubtitle = viewModel::selectSubtitleTrack,
                 onPickExternalSubtitle = {
@@ -670,6 +687,14 @@ fun PlayerScreen(
                             "*/*",
                         ),
                     )
+                },
+                onGenerateOfflineSubtitles = viewModel::generateOfflineSubtitles,
+                onDownloadSpeechPack = viewModel::downloadSpeechPack,
+                onCancelSpeechPackDownload = viewModel::cancelSpeechPackDownload,
+                onToggleAiDub = viewModel::setAiDubEnabled,
+                onSelectAiDubVoice = viewModel::selectAiDubVoice,
+                onCloneCustomVoice = {
+                    voiceSamplePickerLauncher.launch(arrayOf("audio/*", "video/*"))
                 },
                 onSearchOnlineSubtitles = { q -> viewModel.searchOnlineSubtitles(q) },
                 onDownloadOnlineSubtitle = viewModel::downloadOnlineSubtitle,
@@ -711,6 +736,7 @@ fun PlayerScreen(
                 onFindSimilarScene = {
                     viewModel.findSimilarToCurrentFrame(onNavigateBack = handleClose)
                 },
+                onHandoffToLan = viewModel::handoffToLanServer,
                 onAddBookmark = viewModel::addCurrentBookmark,
                 onJumpToBookmark = viewModel::jumpToBookmark,
                 onDeleteBookmark = viewModel::deleteBookmark,

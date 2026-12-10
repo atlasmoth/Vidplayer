@@ -15,9 +15,10 @@ import ebuka.vidplayer.feature.library.api.LibraryKey
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import ebuka.vidplayer.feature.player.impl.PlayerScreen
 import ebuka.vidplayer.feature.player.impl.PlayerViewModel
+import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.scope.dsl.activityRetainedScope
 import org.koin.core.annotation.KoinExperimentalAPI
-import org.koin.core.module.dsl.viewModelOf
+import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 import org.koin.dsl.navigation3.navigation
@@ -41,7 +42,33 @@ private class ExternalVideoDeepLinkMatcher :
 
 @OptIn(KoinExperimentalAPI::class)
 val playerFeatureModule = module {
-    viewModelOf(::PlayerViewModel)
+    viewModel {
+        PlayerViewModel(
+            context = androidContext(),
+            libraryRepository = get(),
+            preferencesRepository = get(),
+            mediaFactory = get(),
+            previewController = get(),
+            liveNotificationManager = get(),
+            seekPreviewExtractor = get(),
+            filmstripExtractor = get(),
+            miniPlayerCoordinator = get(),
+            frameCaptureHelper = get(),
+            chapterExtractor = get(),
+            audioEnhancer = get(),
+            equalizerController = get(),
+            delayAudioProcessor = get(),
+            ambientGlowSampler = get(),
+            subtitleSearchService = get(),
+            clipExporter = get(),
+            castController = get(),
+            playbackYieldSignal = get(),
+            visualIndexCoordinator = get(),
+            speechModelManager = get(),
+            offlineSubtitleGenerator = get(),
+            aiDubController = get(),
+        )
+    }
 
     activityRetainedScope {
         navigation<PlayerKey> { key ->
