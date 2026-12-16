@@ -37,10 +37,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -55,8 +57,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -84,8 +91,10 @@ import ebuka.vidplayer.core.designsystem.components.ExpressiveScrollToTopFab
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.model.VisualSearchHit
 import ebuka.vidplayer.core.player.PreviewState
 import java.io.File
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -94,13 +103,16 @@ fun ModalExpressiveQueueSidebar(
     activeVideo: VideoItem?,
     queueVideos: List<VideoItem>,
     queueQuery: String,
+    queueVisualHits: Map<String, VisualSearchHit>,
+    isQueueVectorSearching: Boolean,
+    visualSearchReady: Boolean,
     progressMap: Map<String, PlaybackProgress>,
     previewState: PreviewState,
     previewPlayer: Player?,
     listState: LazyListState,
     sidebarWidth: Dp,
     onQueryChange: (String) -> Unit,
-    onSelectVideo: (VideoItem) -> Unit,
+    onSelectVideo: (VideoItem, Long?) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
     onStartPreview: (VideoItem) -> Unit,
     onStopPreview: () -> Unit,
@@ -163,6 +175,9 @@ fun ModalExpressiveQueueSidebar(
                     activeVideo = activeVideo,
                     queueVideos = queueVideos,
                     queueQuery = queueQuery,
+                    queueVisualHits = queueVisualHits,
+                    isQueueVectorSearching = isQueueVectorSearching,
+                    visualSearchReady = visualSearchReady,
                     progressMap = progressMap,
                     previewState = previewState,
                     previewPlayer = previewPlayer,
@@ -191,13 +206,16 @@ fun DockedExpressiveQueueSidebar(
     activeVideo: VideoItem?,
     queueVideos: List<VideoItem>,
     queueQuery: String,
+    queueVisualHits: Map<String, VisualSearchHit>,
+    isQueueVectorSearching: Boolean,
+    visualSearchReady: Boolean,
     progressMap: Map<String, PlaybackProgress>,
     previewState: PreviewState,
     previewPlayer: Player?,
     listState: LazyListState,
     width: Dp,
     onQueryChange: (String) -> Unit,
-    onSelectVideo: (VideoItem) -> Unit,
+    onSelectVideo: (VideoItem, Long?) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
     onStartPreview: (VideoItem) -> Unit,
     onStopPreview: () -> Unit,
@@ -233,6 +251,9 @@ fun DockedExpressiveQueueSidebar(
             activeVideo = activeVideo,
             queueVideos = queueVideos,
             queueQuery = queueQuery,
+            queueVisualHits = queueVisualHits,
+            isQueueVectorSearching = isQueueVectorSearching,
+            visualSearchReady = visualSearchReady,
             progressMap = progressMap,
             previewState = previewState,
             previewPlayer = previewPlayer,
@@ -251,17 +272,21 @@ fun DockedExpressiveQueueSidebar(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun QueueSidebarContent(
     activeVideo: VideoItem?,
     queueVideos: List<VideoItem>,
     queueQuery: String,
+    queueVisualHits: Map<String, VisualSearchHit>,
+    isQueueVectorSearching: Boolean,
+    visualSearchReady: Boolean,
     progressMap: Map<String, PlaybackProgress>,
     previewState: PreviewState,
     previewPlayer: Player?,
     listState: LazyListState,
     onQueryChange: (String) -> Unit,
-    onSelectVideo: (VideoItem) -> Unit,
+    onSelectVideo: (VideoItem, Long?) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
     onStartPreview: (VideoItem) -> Unit,
     onStopPreview: () -> Unit,
@@ -273,6 +298,15 @@ private fun QueueSidebarContent(
     modifier: Modifier = Modifier,
 ) {
     val isFiltered = queueQuery.isNotBlank()
+    val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var refocusTick by remember { mutableIntStateOf(0) }
+    LaunchedEffect(refocusTick) {
+        if (refocusTick > 0) {
+            searchFocusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
     val activeIsListed = remember(activeVideo?.id, queueVideos) {
         activeVideo != null && queueVideos.any { it.id == activeVideo.id }
     }
@@ -350,9 +384,11 @@ private fun QueueSidebarContent(
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (queueQuery.isEmpty()) {
                         Text(
-                            text = "Search queue…",
+                            text = if (visualSearchReady) "Search queue or scenes…" else "Search queue…",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                     BasicTextField(
@@ -363,12 +399,25 @@ private fun QueueSidebarContent(
                             color = MaterialTheme.colorScheme.onSurface,
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(searchFocusRequester),
+                    )
+                }
+                if (isQueueVectorSearching) {
+                    CircularWavyProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        color = MaterialTheme.colorScheme.tertiary,
                     )
                 }
                 if (queueQuery.isNotEmpty()) {
                     IconButton(
-                        onClick = { onQueryChange("") },
+                        onClick = {
+                            onQueryChange("")
+                            searchFocusRequester.requestFocus()
+                            keyboardController?.show()
+                            refocusTick++
+                        },
                         modifier = Modifier.size(28.dp),
                     ) {
                         Icon(
@@ -442,14 +491,17 @@ private fun QueueSidebarContent(
             ) { video ->
                 val isActive = video.id == activeVideo?.id
                 val isPreviewing = previewState.activeVideoId == video.id
+                val visualHit = queueVisualHits[video.id]
+                val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
                 QueueVideoRow(
                     video = video,
                     isActive = isActive,
                     progressFraction = progressMap[video.id]?.progressFraction() ?: 0f,
+                    visualHit = visualHit,
                     isPreviewing = isPreviewing,
                     previewPlayer = if (isPreviewing) previewPlayer else null,
                     previewState = previewState,
-                    onClick = { onSelectVideo(video) },
+                    onClick = { onSelectVideo(video, jumpMs) },
                     onEnsureThumbnail = { onEnsureThumbnail(video) },
                     onStartPreview = { onStartPreview(video) },
                     onStopPreview = onStopPreview,
@@ -525,6 +577,7 @@ private fun QueueVideoRow(
     video: VideoItem,
     isActive: Boolean,
     progressFraction: Float,
+    visualHit: VisualSearchHit?,
     isPreviewing: Boolean,
     previewPlayer: Player?,
     previewState: PreviewState,
@@ -691,6 +744,36 @@ private fun QueueVideoRow(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
+                    }
+                    if (visualHit != null) {
+                        val pct = (visualHit.score * 100f).roundToInt().coerceIn(1, 99)
+                        val badgeLabel = if (visualHit.isVisualMatch && visualHit.matchedTimestampMs >= 0L) {
+                            "${VideoFormats.formatDurationMs(visualHit.matchedTimestampMs)} · $pct%"
+                        } else {
+                            "$pct% match"
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.85f),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(11.dp),
+                                )
+                                Text(
+                                    text = badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                )
+                            }
+                        }
                     }
                 }
 

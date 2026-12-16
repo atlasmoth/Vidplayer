@@ -432,7 +432,9 @@ fun PlayerScreen(
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val targetIndex = (clamped * maxVol).roundToInt().coerceIn(0, maxVol)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetIndex, 0)
-        viewModel.setPlayerVolume(if (clamped > 0f) 1f else 0f)
+        if (targetIndex > 0 && state.muted) {
+            viewModel.setMuted(false)
+        }
         hudState = GestureHudState.Volume(clamped)
     }
 
@@ -504,6 +506,10 @@ fun PlayerScreen(
                         viewModel.toggleQueue()
                         true
                     }
+                    Key.VolumeUp -> {
+                        if (state.muted) viewModel.setMuted(false)
+                        false
+                    }
                     Key.Escape -> {
                         when {
                             state.queueOpen -> viewModel.closeQueue()
@@ -553,13 +559,15 @@ fun PlayerScreen(
             },
             onScrubStart = { viewModel.pausePlayback() },
             onScrubUpdate = { target, delta ->
-                viewModel.seekTo(target)
+                sliderPositionMs = target
+                viewModel.seekTo(target, exact = false)
                 viewModel.requestSeekPreview(target)
                 hudState = GestureHudState.Scrub(target, delta)
             },
             onScrubEnd = { wasPlaying ->
                 hudState = GestureHudState.None
                 viewModel.clearSeekPreview()
+                viewModel.seekTo(sliderPositionMs, exact = true)
                 if (wasPlaying) viewModel.player.play()
             },
             onBrightnessChange = applyBrightness,
@@ -612,6 +620,9 @@ fun PlayerScreen(
                     activeVideo = state.activeVideo,
                     queueVideos = state.queueVideos,
                     queueQuery = state.queueQuery,
+                    queueVisualHits = state.queueVisualHits,
+                    isQueueVectorSearching = state.isQueueVectorSearching,
+                    visualSearchReady = state.visualSearchReady,
                     progressMap = state.progressMap,
                     previewState = state.previewState,
                     previewPlayer = viewModel.previewPlayer,
@@ -641,6 +652,9 @@ fun PlayerScreen(
                 activeVideo = state.activeVideo,
                 queueVideos = state.queueVideos,
                 queueQuery = state.queueQuery,
+                queueVisualHits = state.queueVisualHits,
+                isQueueVectorSearching = state.isQueueVectorSearching,
+                visualSearchReady = state.visualSearchReady,
                 progressMap = state.progressMap,
                 previewState = state.previewState,
                 previewPlayer = viewModel.previewPlayer,
@@ -1528,19 +1542,8 @@ private fun VideoStage(
                                 toolbarContentColor = Color.White,
                             ),
                             leadingContent = {
-                                IconButton(onClick = { viewModel.playPrevious() }) {
-                                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous")
-                                }
-                                IconButton(onClick = { viewModel.seekBy(-(state.seekStepSeconds * 1000L)) }) {
-                                    Icon(Icons.Rounded.FastRewind, contentDescription = "Rewind")
-                                }
-                            },
-                            trailingContent = {
-                                IconButton(onClick = { viewModel.seekBy(state.seekStepSeconds * 1000L) }) {
-                                    Icon(Icons.Rounded.FastForward, contentDescription = "Forward")
-                                }
-                                IconButton(onClick = { viewModel.playNext() }) {
-                                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
+                                IconButton(onClick = viewModel::toggleControlsLocked) {
+                                    Icon(Icons.Rounded.Lock, contentDescription = "Lock controls")
                                 }
                                 Box {
                                     IconButton(onClick = { onSpeedMenuExpandedChange(true) }) {
@@ -1577,6 +1580,20 @@ private fun VideoStage(
                                         },
                                     )
                                 }
+                                IconButton(onClick = { viewModel.playPrevious() }) {
+                                    Icon(Icons.Rounded.SkipPrevious, contentDescription = "Previous")
+                                }
+                                IconButton(onClick = { viewModel.seekBy(-(state.seekStepSeconds * 1000L)) }) {
+                                    Icon(Icons.Rounded.FastRewind, contentDescription = "Rewind")
+                                }
+                            },
+                            trailingContent = {
+                                IconButton(onClick = { viewModel.seekBy(state.seekStepSeconds * 1000L) }) {
+                                    Icon(Icons.Rounded.FastForward, contentDescription = "Forward")
+                                }
+                                IconButton(onClick = { viewModel.playNext() }) {
+                                    Icon(Icons.Rounded.SkipNext, contentDescription = "Next")
+                                }
                                 IconButton(onClick = onOpenTools) {
                                     Icon(
                                         Icons.Rounded.Tune,
@@ -1591,21 +1608,19 @@ private fun VideoStage(
                                             contentDescription = "Aspect ${state.resizeMode.label}",
                                         )
                                     }
+                                } else {
+                                    IconButton(onClick = viewModel::toggleDisplayMode) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FullscreenExit,
+                                            contentDescription = "Theater mode",
+                                        )
+                                    }
                                 }
                                 IconButton(onClick = viewModel::toggleMute) {
                                     Icon(
                                         imageVector = if (state.muted) Icons.AutoMirrored.Rounded.VolumeOff
                                         else Icons.AutoMirrored.Rounded.VolumeUp,
                                         contentDescription = if (state.muted) "Unmute" else "Mute",
-                                    )
-                                }
-                                IconButton(onClick = viewModel::toggleControlsLocked) {
-                                    Icon(Icons.Rounded.Lock, contentDescription = "Lock controls")
-                                }
-                                IconButton(onClick = viewModel::toggleDisplayMode) {
-                                    Icon(
-                                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
-                                        contentDescription = if (isFullscreen) "Theater mode" else "Fullscreen",
                                     )
                                 }
                             },

@@ -40,6 +40,8 @@ import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.RemoteSubtitleResult
 import ebuka.vidplayer.core.model.ResizeMode
+import ebuka.vidplayer.core.model.SearchHistoryEntry
+import ebuka.vidplayer.core.model.SearchHistoryKind
 import ebuka.vidplayer.core.model.SleepTimerMode
 import ebuka.vidplayer.core.model.SpeechPackId
 import ebuka.vidplayer.core.model.SpeechPackState
@@ -49,7 +51,10 @@ import ebuka.vidplayer.core.model.SubtitleTrackOption
 import ebuka.vidplayer.core.model.VideoBookmark
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.model.VideoTrackSelection
 import ebuka.vidplayer.core.model.VideoTransformState
+import ebuka.vidplayer.core.model.VisualModelStatus
+import ebuka.vidplayer.core.model.VisualSearchHit
 import ebuka.vidplayer.core.model.VoicePackOption
 import ebuka.vidplayer.core.player.AmbientGlowPalette
 import ebuka.vidplayer.core.player.AmbientGlowSampler
@@ -100,6 +105,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Collections
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.roundToLong
 
 data class PlayerUiState(
@@ -161,6 +167,9 @@ data class PlayerUiState(
     val statusBannerMessage: String? = null,
     val queueQuery: String = "",
     val queueVideos: List<VideoItem> = emptyList(),
+    val queueVisualHits: Map<String, VisualSearchHit> = emptyMap(),
+    val isQueueVectorSearching: Boolean = false,
+    val visualSearchReady: Boolean = false,
     val progressMap: Map<String, PlaybackProgress> = emptyMap(),
     val previewState: PreviewState = PreviewState(),
     val aiDubEnabled: Boolean = false,
@@ -266,6 +275,10 @@ class PlayerViewModel(
     private var audioDuckedForDub = false
     private val queueQuery = MutableStateFlow("")
     private val activeSourceId = MutableStateFlow<String?>(null)
+    private val queueVisualHitsFlow = MutableStateFlow<List<VisualSearchHit>>(emptyList())
+    private val isQueueVectorSearchingFlow = MutableStateFlow(false)
+    private var queueVectorSearchJob: Job? = null
+    private var queueHistoryLogJob: Job? = null
     private val inFlightThumbnails = Collections.synchronizedSet(HashSet<String>())
     private val failedThumbAttempts = Collections.synchronizedMap(HashMap<String, Pair<Int, Long>>())
 
@@ -277,6 +290,11 @@ class PlayerViewModel(
     private val pendingCueJobs = Collections.synchronizedList(ArrayList<Job>())
     private var pendingResumeMs: Long = 0L
     private var pendingResumeIsExplicitJump: Boolean = false
+    private var pendingSeekTargetMs: Long = -1L
+    private var pendingSeekTargetExpiresAtMs: Long = 0L
+    private var pendingTrackRestoreVideoId: String? = null
+    private var pendingAudioRestore: VideoTrackSelection? = null
+    private var pendingSubtitleRestore: VideoTrackSelection? = null
     private var preBoostSpeed: Float = 1f
     private var sleepTimerEndElapsedMs: Long? = null
     private var liveNotificationsEnabledCache: Boolean = true
@@ -286,7 +304,21 @@ class PlayerViewModel(
         .debounce(200L)
         .distinctUntilChanged()
 
-    private val queueVideos = combine(
+    private val allQueueVideosFlow = combine(
+        activeSourceId,
+        preferencesRepository.preferences,
+    ) { sourceId, prefs ->
+        Triple(sourceId ?: prefs.activeSourceId, prefs.sortField, prefs.sortDirection)
+    }.distinctUntilChanged().flatMapLatest { (sourceId, sortField, sortDirection) ->
+        libraryRepository.observeVideos(
+            sourceId = sourceId,
+            query = "",
+            sortField = sortField,
+            sortDirection = sortDirection,
+        )
+    }
+
+    private val textMatchedQueueVideosFlow = combine(
         activeSourceId,
         debouncedQueueQuery,
         preferencesRepository.preferences,
@@ -299,10 +331,56 @@ class PlayerViewModel(
             sortField = prefs.sortField,
             sortDirection = prefs.sortDirection,
         )
+    }
+
+    private val queueBundleFlow = combine(
+        allQueueVideosFlow,
+        textMatchedQueueVideosFlow,
+        queueVisualHitsFlow,
+        isQueueVectorSearchingFlow,
+        combine(queueQuery, visualIndexCoordinator.modelState, ::Pair),
+    ) { allVideos, textMatched, visualHits, isSearching, (liveQuery, modelState) ->
+        val merged = if (liveQuery.isNotBlank() && visualHits.isNotEmpty()) {
+            val allById = allVideos.associateBy { it.id }
+            val seen = HashSet<String>(textMatched.size + visualHits.size)
+            val out = ArrayList<VideoItem>(textMatched.size + visualHits.size)
+            for (v in textMatched) {
+                if (seen.add(v.id)) out += v
+            }
+            for (hit in visualHits) {
+                val matched = allById[hit.videoId]
+                if (matched != null && seen.add(matched.id)) {
+                    out += matched
+                }
+            }
+            out
+        } else {
+            textMatched
+        }
+        val hitsMap = if (liveQuery.isNotBlank() && visualHits.isNotEmpty()) {
+            visualHits.associateBy { it.videoId }
+        } else {
+            emptyMap()
+        }
+        QueueBundleState(
+            query = liveQuery,
+            videos = merged,
+            visualHits = hitsMap,
+            isVectorSearching = isSearching,
+            visualSearchReady = modelState.status == VisualModelStatus.READY,
+        )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
-        initialValue = emptyList(),
+        initialValue = QueueBundleState(),
+    )
+
+    private data class QueueBundleState(
+        val query: String = "",
+        val videos: List<VideoItem> = emptyList(),
+        val visualHits: Map<String, VisualSearchHit> = emptyMap(),
+        val isVectorSearching: Boolean = false,
+        val visualSearchReady: Boolean = false,
     )
 
     private val castUiState = combine(
@@ -371,10 +449,9 @@ class PlayerViewModel(
     val uiState: StateFlow<PlayerUiState> = combine(
         snapshot,
         preferencesRepository.preferences,
-        queueQuery,
-        queueVideos,
+        queueBundleFlow,
         secondaryFlows,
-    ) { snap, prefs: PlayerPreferences, query, queue, secondary ->
+    ) { snap, prefs: PlayerPreferences, queueBundle, secondary ->
         liveNotificationsEnabledCache = prefs.liveNotificationsEnabled
         PlayerUiState(
             activeVideo = snap.activeVideo,
@@ -396,7 +473,7 @@ class PlayerViewModel(
             speedBoostValue = snap.speedBoostValue,
             resizeMode = prefs.resizeMode,
             muted = prefs.muted,
-            playerVolume = prefs.volume,
+            playerVolume = if (prefs.muted) 0f else 1f,
             seekStepSeconds = prefs.seekStepSeconds,
             errorMessage = snap.errorMessage,
             audioTracks = snap.audioTracks,
@@ -446,8 +523,11 @@ class PlayerViewModel(
             statusBannerMessage = snap.statusBannerMessage
                 ?: secondary.exportState.lastResultMessage
                 ?: secondary.cast.statusMessage,
-            queueQuery = query,
-            queueVideos = queue,
+            queueQuery = queueBundle.query,
+            queueVideos = queueBundle.videos,
+            queueVisualHits = queueBundle.visualHits,
+            isQueueVectorSearching = queueBundle.isVectorSearching,
+            visualSearchReady = queueBundle.visualSearchReady,
             progressMap = secondary.progressMap,
             previewState = secondary.preview,
             aiDubEnabled = prefs.aiDubEnabled,
@@ -468,9 +548,7 @@ class PlayerViewModel(
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             playbackYieldSignal.setMainPlayerActive(isPlaying)
             snapshot.update { it.copy(isPlaying = isPlaying) }
-            if (isPlaying) {
-                player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-            } else {
+            if (!isPlaying) {
                 aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
                 persistCurrentProgress()
             }
@@ -529,6 +607,9 @@ class PlayerViewModel(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
+            if (applyPendingTrackRestore(tracks)) {
+                return
+            }
             refreshTracksState(tracks)
         }
 
@@ -621,19 +702,22 @@ class PlayerViewModel(
         }
     }
 
-    fun selectVideo(video: VideoItem) {
+    fun selectVideo(video: VideoItem, startPositionMs: Long? = null) {
         if (snapshot.value.activeVideo?.id == video.id) {
+            if (startPositionMs != null && startPositionMs > 0L) {
+                seekTo(startPositionMs)
+            }
             closeQueue()
             return
         }
         viewModelScope.launch {
             persistCurrentProgress()
             subtitleGenJob?.cancel()
-        aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
-        previewController.stopPreview()
+            aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
+            previewController.stopPreview()
             snapshot.update { it.copy(queueOpen = false, resumedFromMs = 0L, errorMessage = null) }
-            loadedKey = PlayerKey(videoId = video.id, sourceId = video.sourceId)
-            openVideoInternal(video)
+            loadedKey = PlayerKey(videoId = video.id, sourceId = video.sourceId, startPositionMs = startPositionMs)
+            openVideoInternal(video, overrideStartMs = startPositionMs)
         }
     }
 
@@ -642,9 +726,42 @@ class PlayerViewModel(
         overrideStartMs: Long? = null,
     ) {
         lastSavedSecond = -1L
+        pendingSeekTargetMs = -1L
+        pendingSeekTargetExpiresAtMs = 0L
         cancelPendingCues()
         chapterJob?.cancel()
-        currentExternalSubtitles = discoverSidecarSubtitles(video.uri)
+        val savedTrackSelection = preferencesRepository.getVideoTrackSelection(video.id)
+        val sidecars = discoverSidecarSubtitles(video.uri).toMutableList()
+        val savedExtUriStr = savedTrackSelection?.externalSubtitleUri
+        if (!savedExtUriStr.isNullOrBlank()) {
+            val extUri = Uri.parse(savedExtUriStr)
+            val readable = when (extUri.scheme) {
+                "file" -> extUri.path?.let { File(it).exists() } == true
+                else -> runCatching {
+                    context.contentResolver.openInputStream(extUri)?.use { true } ?: false
+                }.getOrDefault(false)
+            }
+            if (readable && sidecars.none { it.uri == extUri }) {
+                val label = savedTrackSelection.externalSubtitleLabel?.ifBlank { null }
+                    ?: resolveDocumentName(extUri)?.substringBeforeLast('.')
+                    ?: "External subtitle"
+                sidecars += MediaItem.SubtitleConfiguration.Builder(extUri)
+                    .setMimeType(subtitleMimeTypeFor(resolveDocumentName(extUri) ?: savedExtUriStr))
+                    .setLabel(label)
+                    .apply {
+                        if (!savedTrackSelection.subtitleDisabled) {
+                            setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        }
+                    }
+                    .build()
+            }
+        }
+        currentExternalSubtitles = sidecars
+        pendingTrackRestoreVideoId = video.id
+        pendingAudioRestore = savedTrackSelection?.takeIf {
+            it.audioTrackId != null || it.audioLanguage != null || it.audioLabel != null || it.audioOrdinal != null
+        }
+        pendingSubtitleRestore = savedTrackSelection?.takeIf { it.subtitleExplicit }
         if (video.sourceId != EXTERNAL_SOURCE_ID) {
             libraryRepository.markVideoViewed(video.id)
         }
@@ -711,9 +828,14 @@ class PlayerViewModel(
         val effectiveSubLang = folderProfile?.preferredSubtitleLang?.ifBlank { prefs.preferredSubtitleLang } ?: prefs.preferredSubtitleLang
 
         equalizerController.applyPreset(effectiveEq)
-        applyLanguagePreferences(effectiveAudioLang, effectiveSubLang)
+        applyInitialTrackParameters(
+            audioLang = if (pendingAudioRestore == null) effectiveAudioLang else "",
+            subtitleLang = if (pendingSubtitleRestore == null) effectiveSubLang else "",
+            disableTextInitially = pendingSubtitleRestore?.subtitleDisabled == true,
+        )
+        player.setSeekParameters(SeekParameters.EXACT)
         player.skipSilenceEnabled = effectiveSkipSilence
-        player.volume = if (prefs.muted) 0f else prefs.volume
+        player.volume = if (prefs.muted) 0f else 1f
         player.playbackParameters = PlaybackParameters(effectiveSpeed)
 
         if (folderProfile != null) {
@@ -862,8 +984,8 @@ class PlayerViewModel(
             }
             mainHandler.postDelayed({ runCatching { sec.release() } }, PLAYER_RELEASE_DELAY_MS)
         }
-        val vol = if (uiState.value.muted) 0f else uiState.value.playerVolume
-        player.volume = vol
+        val vol = if (uiState.value.muted) 0f else 1f
+        player.volume = if (audioDuckedForDub) vol * 0.22f else vol
         snapshot.update { it.copy(dualVideo = null, dualAudioFocus = 0) }
     }
 
@@ -878,7 +1000,7 @@ class PlayerViewModel(
     }
 
     private fun applyDualAudioFocus(mode: Int) {
-        val baseVol = if (uiState.value.muted) 0f else uiState.value.playerVolume
+        val baseVol = if (uiState.value.muted) 0f else 1f
         when (mode) {
             0 -> {
                 player.volume = baseVol
@@ -1117,7 +1239,7 @@ class PlayerViewModel(
 
     private fun applyDubDucking(ducked: Boolean) {
         audioDuckedForDub = ducked
-        val base = if (uiState.value.muted) 0f else uiState.value.playerVolume
+        val base = if (uiState.value.muted) 0f else 1f
         _player.volume = if (ducked) (base * 0.22f) else base
     }
 
@@ -1134,6 +1256,29 @@ class PlayerViewModel(
                 },
             )
         }
+    }
+
+    private fun applyInitialTrackParameters(
+        audioLang: String,
+        subtitleLang: String,
+        disableTextInitially: Boolean,
+    ) {
+        val builder = player.trackSelectionParameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableTextInitially)
+        if (audioLang.isNotBlank()) {
+            builder.setPreferredAudioLanguage(audioLang)
+        } else {
+            builder.setPreferredAudioLanguage(null)
+        }
+        if (subtitleLang.isNotBlank() && !disableTextInitially) {
+            builder.setPreferredTextLanguage(subtitleLang)
+        } else {
+            builder.setPreferredTextLanguage(null)
+        }
+        player.trackSelectionParameters = builder.build()
     }
 
     private fun applyLanguagePreferences(audioLang: String, subtitleLang: String) {
@@ -1352,6 +1497,9 @@ class PlayerViewModel(
     fun selectAudioTrack(groupIndex: Int, trackIndex: Int) {
         val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
         if (group.type != C.TRACK_TYPE_AUDIO) return
+        pendingAudioRestore = null
+        val format = group.getTrackFormat(trackIndex)
+        val ordinal = computeTrackOrdinal(player.currentTracks, C.TRACK_TYPE_AUDIO, groupIndex, trackIndex)
         val params = player.trackSelectionParameters.buildUpon()
             .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
             .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
@@ -1359,23 +1507,74 @@ class PlayerViewModel(
             .build()
         player.trackSelectionParameters = params
         refreshTracksState(player.currentTracks)
+
+        val videoId = snapshot.value.activeVideo?.id
+        if (videoId != null) {
+            viewModelScope.launch {
+                preferencesRepository.saveVideoTrackSelection(videoId) { prev ->
+                    prev.copy(
+                        audioTrackId = format.id,
+                        audioLanguage = format.language,
+                        audioLabel = format.label,
+                        audioOrdinal = ordinal,
+                    )
+                }
+            }
+        }
     }
 
     fun selectSubtitleTrack(groupIndex: Int?, trackIndex: Int?) {
         cancelPendingCues()
+        pendingSubtitleRestore = null
         val builder = player.trackSelectionParameters.buildUpon()
             .clearOverridesOfType(C.TRACK_TYPE_TEXT)
 
+        val videoId = snapshot.value.activeVideo?.id
         if (groupIndex == null || trackIndex == null) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
             snapshot.update { it.copy(subtitlesDisabled = true, activeCues = emptyList()) }
+            if (videoId != null) {
+                viewModelScope.launch {
+                    preferencesRepository.saveVideoTrackSelection(videoId) { prev ->
+                        prev.copy(
+                            subtitleExplicit = true,
+                            subtitleDisabled = true,
+                            subtitleTrackId = null,
+                            subtitleLanguage = null,
+                            subtitleLabel = null,
+                            subtitleOrdinal = null,
+                        )
+                    }
+                }
+            }
         } else {
             val group = player.currentTracks.groups.getOrNull(groupIndex) ?: return
             if (group.type != C.TRACK_TYPE_TEXT) return
+            val format = group.getTrackFormat(trackIndex)
+            val ordinal = computeTrackOrdinal(player.currentTracks, C.TRACK_TYPE_TEXT, groupIndex, trackIndex)
+            val matchingExternal = currentExternalSubtitles.firstOrNull { cfg ->
+                !cfg.label.isNullOrBlank() && cfg.label == format.label
+            }
             builder
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .addOverride(TrackSelectionOverride(group.mediaTrackGroup, trackIndex))
             snapshot.update { it.copy(subtitlesDisabled = false) }
+            if (videoId != null) {
+                viewModelScope.launch {
+                    preferencesRepository.saveVideoTrackSelection(videoId) { prev ->
+                        prev.copy(
+                            subtitleExplicit = true,
+                            subtitleDisabled = false,
+                            subtitleTrackId = format.id,
+                            subtitleLanguage = format.language,
+                            subtitleLabel = format.label,
+                            subtitleOrdinal = ordinal,
+                            externalSubtitleUri = matchingExternal?.uri?.toString() ?: prev.externalSubtitleUri,
+                            externalSubtitleLabel = matchingExternal?.label ?: prev.externalSubtitleLabel,
+                        )
+                    }
+                }
+            }
         }
         player.trackSelectionParameters = builder.build()
         refreshTracksState(player.currentTracks)
@@ -1384,14 +1583,30 @@ class PlayerViewModel(
     fun addExternalSubtitle(subtitleUri: Uri) {
         val video = snapshot.value.activeVideo ?: return
         val displayName = resolveDocumentName(subtitleUri) ?: subtitleUri.lastPathSegment?.substringAfterLast('/') ?: "External subtitle"
+        val cleanLabel = displayName.substringBeforeLast('.')
         val mimeType = subtitleMimeTypeFor(displayName)
         val config = MediaItem.SubtitleConfiguration.Builder(subtitleUri)
             .setMimeType(mimeType)
-            .setLabel(displayName.substringBeforeLast('.'))
+            .setLabel(cleanLabel)
             .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
             .build()
 
         currentExternalSubtitles = currentExternalSubtitles.filterNot { it.uri == subtitleUri } + config
+        pendingSubtitleRestore = null
+        viewModelScope.launch {
+            preferencesRepository.saveVideoTrackSelection(video.id) { prev ->
+                prev.copy(
+                    subtitleExplicit = true,
+                    subtitleDisabled = false,
+                    subtitleTrackId = null,
+                    subtitleLanguage = null,
+                    subtitleLabel = cleanLabel,
+                    subtitleOrdinal = null,
+                    externalSubtitleUri = subtitleUri.toString(),
+                    externalSubtitleLabel = cleanLabel,
+                )
+            }
+        }
 
         val resumePos = player.currentPosition.coerceAtLeast(0L)
         val wasPlaying = player.isPlaying
@@ -1407,6 +1622,134 @@ class PlayerViewModel(
         player.setMediaItem(mediaItem, resumePos)
         player.prepare()
         player.playWhenReady = wasPlaying
+    }
+
+    private fun computeTrackOrdinal(
+        tracks: Tracks,
+        trackType: Int,
+        targetGroupIndex: Int,
+        targetTrackIndex: Int,
+    ): Int {
+        var ordinal = 0
+        tracks.groups.forEachIndexed { gIdx, group ->
+            if (group.type != trackType) return@forEachIndexed
+            for (tIdx in 0 until group.length) {
+                if (!group.isTrackSupported(tIdx)) continue
+                if (gIdx == targetGroupIndex && tIdx == targetTrackIndex) return ordinal
+                ordinal++
+            }
+        }
+        return -1
+    }
+
+    private fun applyPendingTrackRestore(tracks: Tracks): Boolean {
+        val activeId = snapshot.value.activeVideo?.id ?: return false
+        if (pendingTrackRestoreVideoId != activeId) return false
+        val audioSel = pendingAudioRestore
+        val subSel = pendingSubtitleRestore
+        if (audioSel == null && subSel == null) return false
+
+        val hasAudioGroups = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO }
+        val hasTextGroups = tracks.groups.any { it.type == C.TRACK_TYPE_TEXT }
+        val builder = player.trackSelectionParameters.buildUpon()
+        var modified = false
+
+        if (audioSel != null && hasAudioGroups) {
+            val match = findMatchingTrack(
+                tracks = tracks,
+                trackType = C.TRACK_TYPE_AUDIO,
+                trackId = audioSel.audioTrackId,
+                language = audioSel.audioLanguage,
+                label = audioSel.audioLabel,
+                ordinal = audioSel.audioOrdinal,
+            )
+            if (match != null) {
+                builder
+                    .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .addOverride(TrackSelectionOverride(match.first.mediaTrackGroup, match.second))
+                modified = true
+            }
+            pendingAudioRestore = null
+        }
+
+        if (subSel != null) {
+            if (subSel.subtitleDisabled) {
+                builder
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                modified = true
+                pendingSubtitleRestore = null
+            } else if (hasTextGroups) {
+                val match = findMatchingTrack(
+                    tracks = tracks,
+                    trackType = C.TRACK_TYPE_TEXT,
+                    trackId = subSel.subtitleTrackId,
+                    language = subSel.subtitleLanguage,
+                    label = subSel.subtitleLabel ?: subSel.externalSubtitleLabel,
+                    ordinal = subSel.subtitleOrdinal,
+                )
+                if (match != null) {
+                    builder
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .addOverride(TrackSelectionOverride(match.first.mediaTrackGroup, match.second))
+                    modified = true
+                    pendingSubtitleRestore = null
+                } else if (subSel.externalSubtitleUri == null) {
+                    pendingSubtitleRestore = null
+                }
+            }
+        }
+
+        if (modified) {
+            player.trackSelectionParameters = builder.build()
+            refreshTracksState(player.currentTracks)
+            return true
+        }
+        return false
+    }
+
+    private fun findMatchingTrack(
+        tracks: Tracks,
+        trackType: Int,
+        trackId: String?,
+        language: String?,
+        label: String?,
+        ordinal: Int?,
+    ): Pair<Tracks.Group, Int>? {
+        val candidates = ArrayList<Triple<Tracks.Group, Int, Format>>()
+        tracks.groups.forEach { group ->
+            if (group.type != trackType) return@forEach
+            for (tIdx in 0 until group.length) {
+                if (!group.isTrackSupported(tIdx)) continue
+                candidates += Triple(group, tIdx, group.getTrackFormat(tIdx))
+            }
+        }
+        if (candidates.isEmpty()) return null
+
+        if (!trackId.isNullOrBlank()) {
+            candidates.firstOrNull { it.third.id == trackId }?.let { return it.first to it.second }
+        }
+        if (!label.isNullOrBlank() && !language.isNullOrBlank()) {
+            candidates.firstOrNull {
+                it.third.label.equals(label, ignoreCase = true) &&
+                    it.third.language.equals(language, ignoreCase = true)
+            }?.let { return it.first to it.second }
+        }
+        if (!label.isNullOrBlank()) {
+            candidates.firstOrNull { it.third.label.equals(label, ignoreCase = true) }
+                ?.let { return it.first to it.second }
+        }
+        if (!language.isNullOrBlank()) {
+            candidates.firstOrNull { it.third.language.equals(language, ignoreCase = true) }
+                ?.let { return it.first to it.second }
+        }
+        if (ordinal != null && ordinal in candidates.indices) {
+            val picked = candidates[ordinal]
+            return picked.first to picked.second
+        }
+        return null
     }
 
     private fun refreshTracksState(tracks: Tracks) {
@@ -1601,14 +1944,23 @@ class PlayerViewModel(
         persistCurrentProgress()
     }
 
-    fun seekTo(positionMs: Long) {
+    fun seekTo(positionMs: Long, exact: Boolean = true) {
         cancelPendingCues()
         val duration = player.duration.coerceAtLeast(0L)
         val target = if (duration > 0L) positionMs.coerceIn(0L, duration) else positionMs.coerceAtLeast(0L)
+        player.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
         player.seekTo(target)
+        if (exact) {
+            pendingSeekTargetMs = target
+            pendingSeekTargetExpiresAtMs = SystemClock.elapsedRealtime() + 650L
+        } else {
+            pendingSeekTargetMs = -1L
+            pendingSeekTargetExpiresAtMs = 0L
+        }
         if (snapshot.value.dualSyncEnabled) {
             _secondaryPlayer?.let { sec ->
                 val secDur = sec.duration.coerceAtLeast(0L)
+                sec.setSeekParameters(if (exact) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
                 sec.seekTo(if (secDur > 0L) target.coerceIn(0L, secDur) else target)
             }
         }
@@ -1620,7 +1972,13 @@ class PlayerViewModel(
     }
 
     fun seekBy(deltaMs: Long) {
-        seekTo(player.currentPosition + deltaMs)
+        val now = SystemClock.elapsedRealtime()
+        val basePos = if (pendingSeekTargetMs >= 0L && now < pendingSeekTargetExpiresAtMs) {
+            pendingSeekTargetMs
+        } else {
+            player.currentPosition.coerceAtLeast(0L)
+        }
+        seekTo(basePos + deltaMs, exact = true)
     }
 
     fun restartFromBeginning() {
@@ -1656,8 +2014,6 @@ class PlayerViewModel(
     }
 
     fun closeQueue() {
-        subtitleGenJob?.cancel()
-        aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
         previewController.stopPreview()
         snapshot.update { it.copy(queueOpen = false) }
     }
@@ -1679,26 +2035,66 @@ class PlayerViewModel(
     }
 
     fun toggleMute() {
-        val nextMuted = !uiState.value.muted
-        val vol = uiState.value.playerVolume
-        player.volume = if (nextMuted) 0f else vol
-        viewModelScope.launch { preferencesRepository.setVolume(vol, nextMuted) }
+        setMuted(!uiState.value.muted)
     }
 
-    fun setPlayerVolume(fraction: Float) {
-        val clamped = fraction.coerceIn(0f, 1f)
-        val muted = clamped <= 0.001f
-        player.volume = if (muted) 0f else clamped
-        viewModelScope.launch { preferencesRepository.setVolume(clamped, muted) }
+    fun setMuted(muted: Boolean) {
+        val base = if (muted) 0f else 1f
+        player.volume = if (audioDuckedForDub) base * 0.22f else base
+        viewModelScope.launch { preferencesRepository.setVolume(1f, muted) }
     }
 
     fun onQueueQueryChange(query: String) {
         queueQuery.value = query
+        queueVectorSearchJob?.cancel()
+        queueHistoryLogJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            queueVisualHitsFlow.value = emptyList()
+            isQueueVectorSearchingFlow.value = false
+            return
+        }
+        queueHistoryLogJob = viewModelScope.launch {
+            delay(1_600L)
+            if (queueQuery.value.trim() == trimmed) {
+                preferencesRepository.recordSearchHistory(
+                    SearchHistoryEntry(
+                        id = "sh_${UUID.randomUUID().toString().take(10)}",
+                        kind = SearchHistoryKind.TEXT,
+                        label = trimmed,
+                        queryText = trimmed,
+                        createdAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+        if (
+            visualIndexCoordinator.modelState.value.status != VisualModelStatus.READY ||
+            visualIndexCoordinator.indexProgress.value.totalEmbeddings <= 0
+        ) {
+            queueVisualHitsFlow.value = emptyList()
+            isQueueVectorSearchingFlow.value = false
+            return
+        }
+        queueVectorSearchJob = viewModelScope.launch {
+            delay(280L)
+            isQueueVectorSearchingFlow.value = true
+            val sourceId = activeSourceId.value ?: preferencesRepository.preferences.first().activeSourceId
+            val hits = visualIndexCoordinator.searchByText(
+                query = trimmed,
+                activeSourceId = sourceId,
+                lockedSourceIds = emptySet(),
+            )
+            if (queueQuery.value.trim() == trimmed) {
+                queueVisualHitsFlow.value = hits
+                isQueueVectorSearchingFlow.value = false
+            }
+        }
     }
 
     fun playNext(): Boolean {
         val activeId = snapshot.value.activeVideo?.id ?: return false
-        val list = queueVideos.value
+        val list = queueBundleFlow.value.videos
         val index = list.indexOfFirst { it.id == activeId }
         if (index >= 0 && index + 1 < list.size) {
             selectVideo(list[index + 1])
@@ -1709,7 +2105,7 @@ class PlayerViewModel(
 
     fun playPrevious(): Boolean {
         val activeId = snapshot.value.activeVideo?.id ?: return false
-        val list = queueVideos.value
+        val list = queueBundleFlow.value.videos
         val index = list.indexOfFirst { it.id == activeId }
         if (index > 0) {
             selectVideo(list[index - 1])
@@ -1823,7 +2219,7 @@ class PlayerViewModel(
             equalizerController.applyPreset(prefs.eqPreset)
             applyLanguagePreferences(prefs.preferredAudioLang, prefs.preferredSubtitleLang)
             player.skipSilenceEnabled = prefs.skipSilenceEnabled
-            player.volume = if (prefs.muted) 0f else prefs.volume
+            player.volume = if (prefs.muted) 0f else 1f
             player.playbackParameters = PlaybackParameters(prefs.playbackSpeed)
         }
     }
