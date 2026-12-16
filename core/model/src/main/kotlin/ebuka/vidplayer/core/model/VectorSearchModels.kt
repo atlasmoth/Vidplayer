@@ -58,3 +58,21 @@ data class SmartCollection(
     val queryText: String,
     val createdAtMs: Long = 0L,
 )
+
+@Serializable
+enum class SearchHistoryKind {
+    TEXT,
+    IMAGE,
+    VIDEO,
+}
+
+@Serializable
+data class SearchHistoryEntry(
+    val id: String,
+    val kind: SearchHistoryKind,
+    val label: String,
+    val queryText: String? = null,
+    val imagePath: String? = null,
+    val videoId: String? = null,
+    val createdAtMs: Long = 0L,
+)

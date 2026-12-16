@@ -56,6 +56,8 @@ data class PlayerPreferences(
     val visualIndexChargingOnly: Boolean = false,
     val visualIndexStage2ChargingOnly: Boolean = true,
     val smartCollectionsJson: String = "[]",
+    val searchHistoryJson: String = "[]",
+    val videoTrackSelectionsJson: String = "{}",
     val aiDubEnabled: Boolean = false,
     val aiDubVoiceId: String = "kokoro_af_heart",
 )

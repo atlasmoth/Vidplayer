@@ -1,6 +1,9 @@
 package ebuka.vidplayer.core.data.local.prefs
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -16,11 +19,22 @@ import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.ResizeMode
+import ebuka.vidplayer.core.model.SearchHistoryEntry
+import ebuka.vidplayer.core.model.SearchHistoryKind
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
+import ebuka.vidplayer.core.model.VideoTrackSelection
 import ebuka.vidplayer.core.model.VisualIndexDensity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
 
 private val Context.preferencesDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "vidplayer_preferences",
@@ -73,6 +87,8 @@ class PreferencesRepository(private val context: Context) {
             visualIndexChargingOnly = prefs[KEY_VISUAL_INDEX_CHARGING_ONLY] ?: false,
             visualIndexStage2ChargingOnly = prefs[KEY_VISUAL_INDEX_STAGE2_CHARGING_ONLY] ?: true,
             smartCollectionsJson = prefs[KEY_SMART_COLLECTIONS_JSON] ?: "[]",
+            searchHistoryJson = prefs[KEY_SEARCH_HISTORY_JSON] ?: "[]",
+            videoTrackSelectionsJson = prefs[KEY_VIDEO_TRACK_SELECTIONS_JSON] ?: "{}",
             aiDubEnabled = prefs[KEY_AI_DUB_ENABLED] ?: false,
             aiDubVoiceId = prefs[KEY_AI_DUB_VOICE_ID] ?: "kokoro_af_heart",
         )
@@ -201,6 +217,149 @@ class PreferencesRepository(private val context: Context) {
         context.preferencesDataStore.edit { it[KEY_SMART_COLLECTIONS_JSON] = json }
     }
 
+    suspend fun getVideoTrackSelection(videoId: String): VideoTrackSelection? {
+        val raw = context.preferencesDataStore.data.first()[KEY_VIDEO_TRACK_SELECTIONS_JSON] ?: return null
+        val map = runCatching { prefJson.decodeFromString<Map<String, VideoTrackSelection>>(raw) }.getOrNull()
+            ?: return null
+        return map[videoId]
+    }
+
+    suspend fun saveVideoTrackSelection(
+        videoId: String,
+        transform: (VideoTrackSelection) -> VideoTrackSelection,
+    ) {
+        context.preferencesDataStore.edit { prefs ->
+            val raw = prefs[KEY_VIDEO_TRACK_SELECTIONS_JSON] ?: "{}"
+            val current = runCatching {
+                prefJson.decodeFromString<Map<String, VideoTrackSelection>>(raw).toMutableMap()
+            }.getOrDefault(mutableMapOf())
+            val existing = current[videoId] ?: VideoTrackSelection()
+            current[videoId] = transform(existing).copy(updatedAtMs = System.currentTimeMillis())
+            val pruned = if (current.size > MAX_TRACK_SELECTIONS) {
+                current.entries
+                    .sortedByDescending { it.value.updatedAtMs }
+                    .take(MAX_TRACK_SELECTIONS)
+                    .associate { it.key to it.value }
+            } else {
+                current
+            }
+            prefs[KEY_VIDEO_TRACK_SELECTIONS_JSON] = prefJson.encodeToString(pruned)
+        }
+    }
+
+    suspend fun recordSearchHistory(entry: SearchHistoryEntry) {
+        context.preferencesDataStore.edit { prefs ->
+            val raw = prefs[KEY_SEARCH_HISTORY_JSON] ?: "[]"
+            val current = runCatching {
+                prefJson.decodeFromString<List<SearchHistoryEntry>>(raw)
+            }.getOrDefault(emptyList())
+            val filtered = current.filterNot { existing ->
+                when (entry.kind) {
+                    SearchHistoryKind.TEXT -> {
+                        existing.kind == SearchHistoryKind.TEXT && (
+                            existing.queryText.equals(entry.queryText, ignoreCase = true) ||
+                                (
+                                    (entry.createdAtMs - existing.createdAtMs) in 0L..6_000L &&
+                                        !existing.queryText.isNullOrBlank() &&
+                                        entry.queryText?.startsWith(existing.queryText!!, ignoreCase = true) == true
+                                    )
+                            )
+                    }
+                    SearchHistoryKind.VIDEO ->
+                        existing.kind == SearchHistoryKind.VIDEO && existing.videoId == entry.videoId
+                    SearchHistoryKind.IMAGE ->
+                        existing.kind == SearchHistoryKind.IMAGE &&
+                            existing.imagePath != null &&
+                            existing.imagePath == entry.imagePath
+                }
+            }
+            val updated = (listOf(entry) + filtered).take(MAX_SEARCH_HISTORY)
+            val keptImagePaths = updated.mapNotNull { it.imagePath }.toSet()
+            current.forEach { old ->
+                val p = old.imagePath
+                if (old.kind == SearchHistoryKind.IMAGE && p != null && p !in keptImagePaths && isManagedHistoryImage(p)) {
+                    runCatching { File(p).delete() }
+                }
+            }
+            prefs[KEY_SEARCH_HISTORY_JSON] = prefJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun removeSearchHistoryEntry(entryId: String) {
+        context.preferencesDataStore.edit { prefs ->
+            val raw = prefs[KEY_SEARCH_HISTORY_JSON] ?: "[]"
+            val current = runCatching {
+                prefJson.decodeFromString<List<SearchHistoryEntry>>(raw)
+            }.getOrDefault(emptyList())
+            current.filter { it.id == entryId }.forEach { removed ->
+                val p = removed.imagePath
+                if (removed.kind == SearchHistoryKind.IMAGE && p != null && isManagedHistoryImage(p)) {
+                    runCatching { File(p).delete() }
+                }
+            }
+            val updated = current.filterNot { it.id == entryId }
+            prefs[KEY_SEARCH_HISTORY_JSON] = prefJson.encodeToString(updated)
+        }
+    }
+
+    suspend fun clearSearchHistory() {
+        context.preferencesDataStore.edit { prefs ->
+            prefs[KEY_SEARCH_HISTORY_JSON] = "[]"
+        }
+        runCatching {
+            File(context.filesDir, SEARCH_HISTORY_IMAGES_DIR).deleteRecursively()
+        }
+    }
+
+    suspend fun persistSearchHistoryImage(uri: Uri): String? = withContext(Dispatchers.IO) {
+        val existingPath = uri.path?.takeIf { uri.scheme == "file" && isManagedHistoryImage(it) && File(it).exists() }
+        if (existingPath != null) return@withContext existingPath
+        val decoded = runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream)
+            }
+        }.getOrNull() ?: return@withContext null
+        try {
+            persistSearchHistoryBitmap(decoded)
+        } finally {
+            if (!decoded.isRecycled) decoded.recycle()
+        }
+    }
+
+    suspend fun persistSearchHistoryBitmap(bitmap: Bitmap): String? = withContext(Dispatchers.IO) {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return@withContext null
+        runCatching {
+            val dir = File(context.filesDir, SEARCH_HISTORY_IMAGES_DIR).apply { mkdirs() }
+            val maxDim = 320
+            val w = bitmap.width
+            val h = bitmap.height
+            val scaled = if (w > maxDim || h > maxDim) {
+                val ratio = minOf(maxDim.toFloat() / w, maxDim.toFloat() / h)
+                Bitmap.createScaledBitmap(
+                    bitmap,
+                    (w * ratio).toInt().coerceAtLeast(32),
+                    (h * ratio).toInt().coerceAtLeast(32),
+                    true,
+                )
+            } else {
+                bitmap
+            }
+            val outFile = File(dir, "img_${UUID.randomUUID().toString().take(12)}.jpg")
+            FileOutputStream(outFile).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 86, fos)
+            }
+            if (scaled !== bitmap && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+            outFile.absolutePath.takeIf { outFile.exists() && outFile.length() > 0L }
+        }.getOrNull()
+    }
+
+    private fun isManagedHistoryImage(path: String): Boolean {
+        val dir = File(context.filesDir, SEARCH_HISTORY_IMAGES_DIR).absolutePath
+        return path.startsWith(dir)
+    }
+
     suspend fun setAiDubEnabled(enabled: Boolean) {
         context.preferencesDataStore.edit { it[KEY_AI_DUB_ENABLED] = enabled }
     }
@@ -244,7 +403,13 @@ class PreferencesRepository(private val context: Context) {
         private val KEY_VISUAL_INDEX_CHARGING_ONLY = booleanPreferencesKey("visual_index_charging_only")
         private val KEY_VISUAL_INDEX_STAGE2_CHARGING_ONLY = booleanPreferencesKey("visual_index_stage2_charging_only")
         private val KEY_SMART_COLLECTIONS_JSON = stringPreferencesKey("smart_collections_json")
+        private val KEY_SEARCH_HISTORY_JSON = stringPreferencesKey("search_history_json")
+        private val KEY_VIDEO_TRACK_SELECTIONS_JSON = stringPreferencesKey("video_track_selections_json")
         private val KEY_AI_DUB_ENABLED = booleanPreferencesKey("ai_dub_enabled")
         private val KEY_AI_DUB_VOICE_ID = stringPreferencesKey("ai_dub_voice_id")
+        private const val MAX_SEARCH_HISTORY = 25
+        private const val MAX_TRACK_SELECTIONS = 600
+        const val SEARCH_HISTORY_IMAGES_DIR = "search_history_images"
+        private val prefJson = Json { ignoreUnknownKeys = true }
     }
 }
