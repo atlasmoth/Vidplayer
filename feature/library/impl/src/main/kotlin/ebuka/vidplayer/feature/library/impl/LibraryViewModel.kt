@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,6 +21,8 @@ import ebuka.vidplayer.core.model.MediaTechInfo
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.model.PlaylistItem
+import ebuka.vidplayer.core.model.SearchHistoryEntry
+import ebuka.vidplayer.core.model.SearchHistoryKind
 import ebuka.vidplayer.core.model.SmartCollection
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
@@ -73,6 +76,7 @@ data class LibraryUiState(
     val recentlyWatched: List<VideoItem> = emptyList(),
     val playlists: List<PlaylistItem> = emptyList(),
     val smartCollections: List<SmartCollection> = emptyList(),
+    val searchHistory: List<SearchHistoryEntry> = emptyList(),
     val selectedPlaylist: PlaylistItem? = null,
     val videos: List<VideoItem> = emptyList(),
     val progressMap: Map<String, PlaybackProgress> = emptyMap(),
@@ -150,6 +154,7 @@ class LibraryViewModel(
     private val localOverlay = MutableStateFlow(LibraryLocalOverlay())
     private val visualSearchRuntime = MutableStateFlow(VisualSearchRuntime())
     private var textVectorSearchJob: Job? = null
+    private var textHistoryLogJob: Job? = null
     private var explicitVisualSearchJob: Job? = null
     private val inFlightThumbnails = Collections.synchronizedSet(HashSet<String>())
     private val failedThumbAttempts = Collections.synchronizedMap(HashMap<String, Pair<Int, Long>>())
@@ -348,6 +353,10 @@ class LibraryViewModel(
             smartJson.decodeFromString<List<SmartCollection>>(prefs.smartCollectionsJson)
         }.getOrDefault(emptyList())
 
+        val searchHistory = runCatching {
+            smartJson.decodeFromString<List<SearchHistoryEntry>>(prefs.searchHistoryJson)
+        }.getOrDefault(emptyList())
+
         LibraryUiState(
             sources = sources,
             activeSource = activeSource,
@@ -362,6 +371,7 @@ class LibraryViewModel(
             recentlyWatched = visibleRecentlyWatched,
             playlists = secondary.playlists,
             smartCollections = smartCollections,
+            searchHistory = searchHistory,
             selectedPlaylist = selectedPlaylist,
             videos = displayedVideos,
             progressMap = primary.progress,
@@ -712,12 +722,27 @@ class LibraryViewModel(
             onClearVisualQuery()
         }
         textVectorSearchJob?.cancel()
+        textHistoryLogJob?.cancel()
         val trimmed = value.trim()
         if (trimmed.length < 2) {
             if (!visualSearchRuntime.value.isExplicitVisualQuery) {
                 visualSearchRuntime.value = VisualSearchRuntime()
             }
             return
+        }
+        textHistoryLogJob = viewModelScope.launch {
+            delay(1_500L)
+            if (rawQuery.value.trim() == trimmed && !visualSearchRuntime.value.isExplicitVisualQuery) {
+                preferencesRepository.recordSearchHistory(
+                    SearchHistoryEntry(
+                        id = "sh_${UUID.randomUUID().toString().take(10)}",
+                        kind = SearchHistoryKind.TEXT,
+                        label = trimmed,
+                        queryText = trimmed,
+                        createdAtMs = System.currentTimeMillis(),
+                    ),
+                )
+            }
         }
         if (
             visualModelState.value.status != VisualModelStatus.READY ||
@@ -764,14 +789,25 @@ class LibraryViewModel(
         searchFieldState.clearText()
         rawQuery.value = ""
         explicitVisualSearchJob = viewModelScope.launch {
+            val savedPath = preferencesRepository.persistSearchHistoryImage(uri)
+            val effectiveUri = savedPath?.let { Uri.fromFile(java.io.File(it)) } ?: uri
+            preferencesRepository.recordSearchHistory(
+                SearchHistoryEntry(
+                    id = "sh_${UUID.randomUUID().toString().take(10)}",
+                    kind = SearchHistoryKind.IMAGE,
+                    label = label,
+                    imagePath = savedPath,
+                    createdAtMs = System.currentTimeMillis(),
+                ),
+            )
             visualSearchRuntime.value = VisualSearchRuntime(
                 isSearching = true,
                 queryLabel = label,
-                queryImageUri = uri.toString(),
+                queryImageUri = effectiveUri.toString(),
                 isExplicitVisualQuery = true,
             )
             val hits = visualIndexCoordinator.searchByImageUri(
-                imageUri = uri,
+                imageUri = effectiveUri,
                 activeSourceId = uiState.value.activeSourceId,
                 lockedSourceIds = computeLockedSourceIds(),
             )
@@ -796,6 +832,16 @@ class LibraryViewModel(
         searchFieldState.clearText()
         rawQuery.value = ""
         explicitVisualSearchJob = viewModelScope.launch {
+            preferencesRepository.recordSearchHistory(
+                SearchHistoryEntry(
+                    id = "sh_${UUID.randomUUID().toString().take(10)}",
+                    kind = SearchHistoryKind.VIDEO,
+                    label = video.title,
+                    imagePath = video.thumbnailPath,
+                    videoId = video.id,
+                    createdAtMs = System.currentTimeMillis(),
+                ),
+            )
             visualSearchRuntime.value = VisualSearchRuntime(
                 isSearching = true,
                 queryLabel = "Similar to ${video.title}",
@@ -820,9 +866,20 @@ class LibraryViewModel(
         searchFieldState.clearText()
         rawQuery.value = ""
         explicitVisualSearchJob = viewModelScope.launch {
+            val savedPath = preferencesRepository.persistSearchHistoryBitmap(bitmap)
+            preferencesRepository.recordSearchHistory(
+                SearchHistoryEntry(
+                    id = "sh_${UUID.randomUUID().toString().take(10)}",
+                    kind = SearchHistoryKind.IMAGE,
+                    label = label,
+                    imagePath = savedPath,
+                    createdAtMs = System.currentTimeMillis(),
+                ),
+            )
             visualSearchRuntime.value = VisualSearchRuntime(
                 isSearching = true,
                 queryLabel = label,
+                queryImageUri = savedPath,
                 queryBitmap = bitmap,
                 isExplicitVisualQuery = true,
             )
@@ -835,6 +892,59 @@ class LibraryViewModel(
             visualSearchRuntime.update {
                 it.copy(isSearching = false, hits = hits)
             }
+        }
+    }
+
+    fun onReplaySearchHistory(entry: SearchHistoryEntry) {
+        if (uiState.value.viewMode == LibraryViewMode.PLAYLISTS) {
+            onSetViewMode(LibraryViewMode.ALL)
+        }
+        when (entry.kind) {
+            SearchHistoryKind.TEXT -> {
+                val q = entry.queryText?.trim().orEmpty()
+                if (q.isNotEmpty()) {
+                    onClearVisualQuery()
+                    searchFieldState.setTextAndPlaceCursorAtEnd(q)
+                }
+            }
+            SearchHistoryKind.IMAGE -> {
+                val path = entry.imagePath
+                if (path.isNullOrBlank() || !java.io.File(path).exists()) {
+                    localOverlay.update { it.copy(actionMessage = "Saved image no longer available") }
+                    onRemoveSearchHistoryEntry(entry.id)
+                    return
+                }
+                onSearchByImage(
+                    uri = Uri.fromFile(java.io.File(path)),
+                    label = entry.label,
+                    openSheetIfNotReady = true,
+                )
+            }
+            SearchHistoryKind.VIDEO -> {
+                val vidId = entry.videoId ?: return
+                viewModelScope.launch {
+                    val video = libraryRepository.getVideoById(vidId)
+                    if (video == null) {
+                        localOverlay.update { it.copy(actionMessage = "Video is no longer in your library") }
+                        onRemoveSearchHistoryEntry(entry.id)
+                    } else {
+                        onFindSimilarVideo(video)
+                    }
+                }
+            }
+        }
+    }
+
+    fun onRemoveSearchHistoryEntry(entryId: String) {
+        viewModelScope.launch {
+            preferencesRepository.removeSearchHistoryEntry(entryId)
+        }
+    }
+
+    fun onClearSearchHistory() {
+        viewModelScope.launch {
+            preferencesRepository.clearSearchHistory()
+            localOverlay.update { it.copy(actionMessage = "Search history cleared") }
         }
     }
 

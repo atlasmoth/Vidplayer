@@ -12,7 +12,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -73,6 +78,8 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.ImageSearch
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lan
@@ -140,6 +147,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -174,6 +182,8 @@ import ebuka.vidplayer.core.model.LibraryViewMode
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaSourceType
 import ebuka.vidplayer.core.model.PlaylistItem
+import ebuka.vidplayer.core.model.SearchHistoryEntry
+import ebuka.vidplayer.core.model.SearchHistoryKind
 import ebuka.vidplayer.core.model.SmartCollection
 import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
@@ -506,6 +516,9 @@ fun LibraryScreen(
                     useNavigationRail = useNavigationRail,
                     onPickImageSearch = launchImageSearch,
                     onPinSmartCollection = { query -> newSmartCollectionSeedQuery = query },
+                    onReplaySearchHistory = viewModel::onReplaySearchHistory,
+                    onRemoveSearchHistory = viewModel::onRemoveSearchHistoryEntry,
+                    onClearSearchHistory = viewModel::onClearSearchHistory,
                     onOpenSmartSearch = { showSmartSearchSheet = true },
                     onSelectSource = viewModel::onSelectSource,
                     onSetLayoutMode = viewModel::onSetLayoutMode,
@@ -1929,6 +1942,9 @@ private fun LibraryTopHeader(
     useNavigationRail: Boolean,
     onPickImageSearch: () -> Unit,
     onPinSmartCollection: (String) -> Unit,
+    onReplaySearchHistory: (SearchHistoryEntry) -> Unit,
+    onRemoveSearchHistory: (String) -> Unit,
+    onClearSearchHistory: () -> Unit,
     onOpenSmartSearch: () -> Unit,
     onSelectSource: (String?) -> Unit,
     onSetLayoutMode: (LibraryLayoutMode) -> Unit,
@@ -1938,6 +1954,11 @@ private fun LibraryTopHeader(
     onRefresh: () -> Unit,
     onOpenSources: () -> Unit,
 ) {
+    var searchFocused by remember { mutableStateOf(false) }
+    var historyPinnedOpen by remember { mutableStateOf(false) }
+    val showHistoryStrip = state.searchHistory.isNotEmpty() &&
+        (historyPinnedOpen || (searchFocused && searchFieldState.text.isEmpty()))
+
     Surface(
         color = MaterialTheme.colorScheme.background,
     ) {
@@ -1970,6 +1991,15 @@ private fun LibraryTopHeader(
                             searchFieldState = searchFieldState,
                             isVectorSearching = state.isVectorSearching,
                             visualSearchReady = visualSearchReady,
+                            hasHistory = state.searchHistory.isNotEmpty(),
+                            historyOpen = showHistoryStrip,
+                            onToggleHistory = { historyPinnedOpen = !historyPinnedOpen },
+                            onFocusChanged = { focused ->
+                                searchFocused = focused
+                                if (!focused && searchFieldState.text.isNotEmpty()) {
+                                    historyPinnedOpen = false
+                                }
+                            },
                             onPickImageSearch = onPickImageSearch,
                             onPinSmartCollection = onPinSmartCollection,
                             modifier = Modifier.width(340.dp),
@@ -2056,6 +2086,10 @@ private fun LibraryTopHeader(
                                     searchFieldState = searchFieldState,
                                     isVectorSearching = state.isVectorSearching,
                                     visualSearchReady = visualSearchReady,
+                                    hasHistory = state.searchHistory.isNotEmpty(),
+                                    historyOpen = showHistoryStrip,
+                                    onToggleHistory = { historyPinnedOpen = !historyPinnedOpen },
+                                    onFocusChanged = { searchFocused = it },
                                     onPickImageSearch = onPickImageSearch,
                                     onPinSmartCollection = onPinSmartCollection,
                                     modifier = Modifier.weight(1f),
@@ -2076,6 +2110,10 @@ private fun LibraryTopHeader(
                                 searchFieldState = searchFieldState,
                                 isVectorSearching = state.isVectorSearching,
                                 visualSearchReady = visualSearchReady,
+                                hasHistory = state.searchHistory.isNotEmpty(),
+                                historyOpen = showHistoryStrip,
+                                onToggleHistory = { historyPinnedOpen = !historyPinnedOpen },
+                                onFocusChanged = { searchFocused = it },
                                 onPickImageSearch = onPickImageSearch,
                                 onPinSmartCollection = onPinSmartCollection,
                                 modifier = Modifier.fillMaxWidth(),
@@ -2096,6 +2134,148 @@ private fun LibraryTopHeader(
                                     onToggleDirection = onToggleSortDirection,
                                 )
                             }
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(
+                visible = showHistoryStrip,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut(),
+            ) {
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    SearchHistoryStrip(
+                        entries = state.searchHistory,
+                        horizontalPadding = horizontalPadding,
+                        onReplay = { entry ->
+                            historyPinnedOpen = false
+                            onReplaySearchHistory(entry)
+                        },
+                        onRemove = onRemoveSearchHistory,
+                        onClearAll = {
+                            historyPinnedOpen = false
+                            onClearSearchHistory()
+                        },
+                        modifier = Modifier
+                            .widthIn(max = 1680.dp)
+                            .fillMaxWidth(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchHistoryStrip(
+    entries: List<SearchHistoryEntry>,
+    horizontalPadding: Dp,
+    onReplay: (SearchHistoryEntry) -> Unit,
+    onRemove: (String) -> Unit,
+    onClearAll: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.padding(bottom = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = horizontalPadding),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "Recent searches",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            TextButton(
+                onClick = onClearAll,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                modifier = Modifier.height(28.dp),
+            ) {
+                Text(
+                    text = "Clear history",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+        }
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = horizontalPadding),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items = entries, key = { it.id }) { entry ->
+                Surface(
+                    onClick = { onReplay(entry) },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    ) {
+                        val thumbPath = entry.imagePath
+                        val hasThumb = !thumbPath.isNullOrBlank() &&
+                            (thumbPath.startsWith("http://") || thumbPath.startsWith("https://") || File(thumbPath).exists())
+                        if (hasThumb && (entry.kind == SearchHistoryKind.IMAGE || entry.kind == SearchHistoryKind.VIDEO)) {
+                            val thumbModel = remember(thumbPath) {
+                                if (thumbPath!!.startsWith("http://") || thumbPath.startsWith("https://")) {
+                                    thumbPath
+                                } else {
+                                    File(thumbPath)
+                                }
+                            }
+                            AsyncImage(
+                                model = thumbModel,
+                                contentDescription = entry.label,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape),
+                            )
+                        } else {
+                            val leadingIcon = when (entry.kind) {
+                                SearchHistoryKind.TEXT -> Icons.Rounded.History
+                                SearchHistoryKind.IMAGE -> Icons.Rounded.Image
+                                SearchHistoryKind.VIDEO -> Icons.Rounded.VideoLibrary
+                            }
+                            Icon(
+                                imageVector = leadingIcon,
+                                contentDescription = null,
+                                tint = if (entry.kind == SearchHistoryKind.TEXT) {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                } else {
+                                    MaterialTheme.colorScheme.tertiary
+                                },
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Text(
+                            text = entry.label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 180.dp),
+                        )
+                        IconButton(
+                            onClick = { onRemove(entry.id) },
+                            modifier = Modifier.size(20.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Remove from history",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp),
+                            )
                         }
                     }
                 }
@@ -2302,6 +2482,10 @@ private fun ExpressiveSearchField(
     searchFieldState: TextFieldState,
     isVectorSearching: Boolean,
     visualSearchReady: Boolean,
+    hasHistory: Boolean,
+    historyOpen: Boolean,
+    onToggleHistory: () -> Unit,
+    onFocusChanged: (Boolean) -> Unit,
     onPickImageSearch: () -> Unit,
     onPinSmartCollection: (String) -> Unit,
     modifier: Modifier = Modifier,
@@ -2344,7 +2528,8 @@ private fun ExpressiveSearchField(
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 modifier = Modifier
                     .weight(1f)
-                    .focusRequester(focusRequester),
+                    .focusRequester(focusRequester)
+                    .onFocusChanged { onFocusChanged(it.isFocused) },
                 decorator = { innerTextField ->
                     Box(
                         modifier = Modifier.fillMaxWidth(),
@@ -2368,6 +2553,19 @@ private fun ExpressiveSearchField(
                     modifier = Modifier.size(18.dp),
                     color = MaterialTheme.colorScheme.tertiary,
                 )
+            }
+            if (hasHistory && searchFieldState.text.isEmpty()) {
+                IconButton(
+                    onClick = onToggleHistory,
+                    modifier = Modifier.size(30.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.History,
+                        contentDescription = "Search history",
+                        tint = if (historyOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
             }
             if (searchFieldState.text.isNotEmpty()) {
                 if (visualSearchReady && searchFieldState.text.trim().length >= 2) {
