@@ -159,6 +159,21 @@ class VectorIndexStore(
         }
     }
 
+    suspend fun deleteVectorsForVideos(videoIds: Set<String>) = withContext(Dispatchers.IO) {
+        if (videoIds.isEmpty()) return@withContext
+        val box = storeProvider.vectorBox()
+        val toRemove = ArrayList<Long>()
+        for (entity in box.all) {
+            if (entity.videoId in videoIds) {
+                toRemove += entity.id
+            }
+        }
+        if (toRemove.isNotEmpty()) {
+            box.removeByIds(toRemove)
+            refreshStats()
+        }
+    }
+
     suspend fun clear() = withContext(Dispatchers.IO) {
         storeProvider.vectorBox().removeAll()
         _stats.value = VectorIndexStats()
@@ -397,6 +412,83 @@ class VectorIndexStore(
                 ids to avgSim
             }
             .sortedByDescending { it.second }
+    }
+
+    data class ContainedClipMatch(
+        val shorterId: String,
+        val longerId: String,
+        val score: Float,
+    )
+
+    suspend fun findContainedClipPairs(
+        durationsByVideoId: Map<String, Long>,
+        minFrameSimilarity: Float = 0.94f,
+        minContainmentFraction: Double = 0.78,
+    ): List<ContainedClipMatch> = withContext(Dispatchers.IO) {
+        val box = storeProvider.vectorBox()
+        val entities = box.query(
+            VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION),
+        ).build().use { it.find() }
+
+        val framesByVideo = HashMap<String, MutableList<FloatArray>>()
+        for (entity in entities) {
+            val vid = entity.videoId ?: continue
+            if (vid !in durationsByVideoId) continue
+            if (entity.timestampMs == VideoVectorEntity.TIMESTAMP_TITLE) continue
+            val vec = entity.embedding ?: continue
+            framesByVideo.getOrPut(vid) { ArrayList() }.add(vec)
+        }
+        if (framesByVideo.size < 2) return@withContext emptyList()
+
+        val sortedIds = framesByVideo.keys
+            .filter { (durationsByVideoId[it] ?: 0L) >= 5_000L && (framesByVideo[it]?.size ?: 0) >= 2 }
+            .sortedBy { durationsByVideoId[it] ?: 0L }
+
+        val matches = ArrayList<ContainedClipMatch>()
+        for (i in sortedIds.indices) {
+            val shorterId = sortedIds[i]
+            val shorterDur = durationsByVideoId[shorterId] ?: continue
+            val shorterFrames = framesByVideo[shorterId] ?: continue
+
+            var bestLongerId: String? = null
+            var bestScore = 0f
+
+            for (j in i + 1 until sortedIds.size) {
+                val longerId = sortedIds[j]
+                val longerDur = durationsByVideoId[longerId] ?: continue
+                if (longerDur <= (shorterDur * 1.15).toLong()) continue
+                val longerFrames = framesByVideo[longerId] ?: continue
+                if (longerFrames.size < shorterFrames.size) continue
+
+                var matchedFrames = 0
+                var simSum = 0f
+                for (sf in shorterFrames) {
+                    var bestFrameSim = 0f
+                    for (lf in longerFrames) {
+                        val s = VectorMath.cosineFloat(sf, lf)
+                        if (s > bestFrameSim) bestFrameSim = s
+                        if (bestFrameSim >= 0.99f) break
+                    }
+                    if (bestFrameSim >= minFrameSimilarity) {
+                        matchedFrames++
+                        simSum += bestFrameSim
+                    }
+                }
+                val containment = matchedFrames.toDouble() / shorterFrames.size.toDouble()
+                if (containment >= minContainmentFraction) {
+                    val avgSim = if (matchedFrames > 0) simSum / matchedFrames else 0f
+                    val combinedScore = ((containment.toFloat() * 0.5f) + (avgSim * 0.5f)).coerceIn(0f, 1f)
+                    if (combinedScore > bestScore) {
+                        bestScore = combinedScore
+                        bestLongerId = longerId
+                    }
+                }
+            }
+            if (bestLongerId != null) {
+                matches += ContainedClipMatch(shorterId = shorterId, longerId = bestLongerId, score = bestScore)
+            }
+        }
+        matches.sortedByDescending { it.score }
     }
 
     companion object {

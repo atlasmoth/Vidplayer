@@ -331,6 +331,10 @@ class VisualIndexCoordinator(
         minSimilarity: Float = 0.96f,
     ): List<Pair<List<String>, Float>> = vectorIndexStore.findPerceptualDuplicateGroups(validVideoIds, minSimilarity)
 
+    suspend fun removeVectorsForVideos(videoIds: Set<String>) {
+        vectorIndexStore.deleteVectorsForVideos(videoIds)
+    }
+
     suspend fun searchByText(
         query: String,
         activeSourceId: String?,
