@@ -10,9 +10,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.Player
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
+import ebuka.vidplayer.core.data.local.db.VideoDao
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.security.BiometricVaultManager
+import ebuka.vidplayer.core.model.DuplicateMatchKind
+import ebuka.vidplayer.core.model.DuplicateScanProgress
 import ebuka.vidplayer.core.model.FolderEntry
 import ebuka.vidplayer.core.model.LibraryLayoutMode
 import ebuka.vidplayer.core.model.LibraryViewMode
@@ -28,6 +31,7 @@ import ebuka.vidplayer.core.model.SortDirection
 import ebuka.vidplayer.core.model.SortField
 import ebuka.vidplayer.core.model.SpeechPackId
 import ebuka.vidplayer.core.model.SpeechPackState
+import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VisualIndexDensity
 import ebuka.vidplayer.core.model.VisualIndexProgress
@@ -37,6 +41,7 @@ import ebuka.vidplayer.core.model.VisualSearchHit
 import ebuka.vidplayer.core.player.MediaTechInspector
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
+import ebuka.vidplayer.core.search.DuplicateFinderEngine
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
 import ebuka.vidplayer.core.search.speech.SpeechModelManager
 import kotlinx.coroutines.Dispatchers
@@ -140,12 +145,18 @@ class LibraryViewModel(
     val vaultManager: BiometricVaultManager,
     private val visualIndexCoordinator: VisualIndexCoordinator,
     private val speechModelManager: SpeechModelManager,
+    private val videoDao: VideoDao,
+    private val duplicateFinderEngine: DuplicateFinderEngine,
 ) : ViewModel() {
 
     val searchFieldState = TextFieldState()
     val visualModelState: StateFlow<VisualModelState> = visualIndexCoordinator.modelState
     val visualIndexProgress: StateFlow<VisualIndexProgress> = visualIndexCoordinator.indexProgress
     val speechPacks: StateFlow<Map<SpeechPackId, SpeechPackState>> = speechModelManager.packs
+
+    private val _duplicatesState = MutableStateFlow(DuplicatesUiState())
+    val duplicatesState: StateFlow<DuplicatesUiState> = _duplicatesState.asStateFlow()
+    private var duplicateScanJob: Job? = null
 
     private val _promptSmartSearchSheet = MutableStateFlow(false)
     val promptSmartSearchSheet: StateFlow<Boolean> = _promptSmartSearchSheet.asStateFlow()
@@ -1132,6 +1143,107 @@ class LibraryViewModel(
     fun onClearVideoProgress(videoId: String) {
         viewModelScope.launch {
             libraryRepository.clearProgress(videoId)
+        }
+    }
+
+    fun scanDuplicates() {
+        duplicateScanJob?.cancel()
+        duplicateScanJob = viewModelScope.launch {
+            val lockedIds = computeLockedSourceIds()
+            _duplicatesState.update {
+                it.copy(
+                    progress = DuplicateScanProgress(
+                        isScanning = true,
+                        stageLabel = "Loading catalog…",
+                    ),
+                )
+            }
+            val allUnlocked = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                videoDao.getAll()
+                    .map { it.toDomain() }
+                    .filter { it.sourceId !in lockedIds }
+            }
+            val groups = duplicateFinderEngine.scan(allUnlocked) { progress ->
+                _duplicatesState.update { it.copy(progress = progress) }
+            }
+            // Pre-select ONLY 100% verified SHA-256 exact duplicate extras for safety
+            val autoSelected = HashSet<String>()
+            for (group in groups) {
+                if (group.kind == DuplicateMatchKind.EXACT) {
+                    val keeper = group.recommendedKeeperId.ifEmpty { group.videos.firstOrNull()?.id.orEmpty() }
+                    for (video in group.videos) {
+                        if (video.id != keeper) autoSelected.add(video.id)
+                    }
+                }
+            }
+            _duplicatesState.update {
+                it.copy(
+                    groups = groups,
+                    progress = DuplicateScanProgress(isScanning = false, stageLabel = "Done", processed = allUnlocked.size, total = allUnlocked.size),
+                    selectedIds = autoSelected,
+                    hasScanned = true,
+                )
+            }
+        }
+    }
+
+    fun onSelectDuplicateFilter(kind: DuplicateMatchKind?) {
+        _duplicatesState.update { it.copy(filterKind = kind) }
+    }
+
+    fun onToggleDuplicateSelection(videoId: String) {
+        _duplicatesState.update { cur ->
+            val next = cur.selectedIds.toMutableSet()
+            if (!next.add(videoId)) next.remove(videoId)
+            cur.copy(selectedIds = next)
+        }
+    }
+
+    fun onSelectAllExactDuplicates() {
+        _duplicatesState.update { cur ->
+            val next = cur.selectedIds.toMutableSet()
+            for (group in cur.groups) {
+                if (group.kind == DuplicateMatchKind.EXACT) {
+                    val keeper = group.recommendedKeeperId.ifEmpty { group.videos.firstOrNull()?.id.orEmpty() }
+                    for (video in group.videos) {
+                        if (video.id != keeper) next.add(video.id)
+                    }
+                }
+            }
+            cur.copy(selectedIds = next)
+        }
+    }
+
+    fun onClearDuplicateSelection() {
+        _duplicatesState.update { it.copy(selectedIds = emptySet()) }
+    }
+
+    fun onDeleteSelectedDuplicates() {
+        val current = _duplicatesState.value
+        if (current.selectedIds.isEmpty()) return
+        val targets = current.groups
+            .flatMap { it.videos }
+            .distinctBy { it.id }
+            .filter { it.id in current.selectedIds }
+        if (targets.isEmpty()) return
+        viewModelScope.launch {
+            val deletedIds = HashSet<String>()
+            var freedBytes = 0L
+            for (video in targets) {
+                if (libraryRepository.deleteVideo(video).isSuccess) {
+                    deletedIds.add(video.id)
+                    freedBytes += video.sizeBytes.coerceAtLeast(0L)
+                }
+            }
+            if (deletedIds.isNotEmpty()) {
+                visualIndexCoordinator.removeVectorsForVideos(deletedIds)
+                localOverlay.update {
+                    it.copy(
+                        actionMessage = "Deleted ${deletedIds.size} duplicate(s) · Freed ${VideoFormats.formatBytes(freedBytes)}",
+                    )
+                }
+            }
+            scanDuplicates()
         }
     }
 

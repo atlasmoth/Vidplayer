@@ -1545,20 +1545,20 @@ private fun StorageAnalyzerSheet(
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                         Text(
-                                            text = if (group.isVisualMatch && group.similarityPercent != null) {
-                                                "${group.videos.size} visual matches (${group.similarityPercent}%) · Save ${VideoFormats.formatBytes(group.reclaimableBytes)}"
-                                            } else {
-                                                "${group.videos.size} copies · Save ${VideoFormats.formatBytes(group.reclaimableBytes)}"
+                                            text = buildString {
+                                                append("${group.videos.size} ${group.kind.badgeLabel.lowercase()}s")
+                                                group.similarityPercent?.let { append(" ($it%)") }
+                                                append(" · Save ${VideoFormats.formatBytes(group.reclaimableBytes)}")
                                             },
                                             style = MaterialTheme.typography.bodySmall,
-                                            color = if (group.isVisualMatch) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary,
+                                            color = if (group.isExactByteMatch) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
                                         )
                                     }
                                     FilledTonalButton(
                                         onClick = { onDeleteDuplicates(group) },
                                         shape = CircleShape,
                                     ) {
-                                        Text(if (group.isVisualMatch) "Keep best" else "Keep 1")
+                                        Text(if (group.isExactByteMatch) "Keep 1" else "Keep best")
                                     }
                                 }
                             }

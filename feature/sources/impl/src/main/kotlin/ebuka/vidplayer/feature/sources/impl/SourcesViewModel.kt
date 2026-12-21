@@ -24,8 +24,8 @@ import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.WifiTransferState
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.NetworkCredentialStore
+import ebuka.vidplayer.core.search.DuplicateFinderEngine
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
-import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -80,6 +80,7 @@ class SourcesViewModel(
     private val backupManager: BackupManager,
     private val videoDao: VideoDao,
     private val visualIndexCoordinator: VisualIndexCoordinator,
+    private val duplicateFinderEngine: DuplicateFinderEngine,
     val vaultManager: BiometricVaultManager,
 ) : ViewModel() {
 
@@ -407,49 +408,31 @@ class SourcesViewModel(
 
     private suspend fun runStorageAnalysisWithVisualDupes(): StorageAnalysisReport {
         val base = storageAnalyzer.analyze()
-        val allById = videoDao.getAll().associate { it.id to it.toDomain() }
-        if (allById.size < 2) return base
+        val allVideos = videoDao.getAll().map { it.toDomain() }
+        if (allVideos.size < 2) return base
 
-        val alreadyGroupedIds = base.duplicateGroups
-            .flatMap { it.videos }
-            .mapTo(HashSet()) { it.id }
-
-        val visualClusters = visualIndexCoordinator.findPerceptualDuplicates(
-            validVideoIds = allById.keys,
-            minSimilarity = 0.96f,
-        )
-
-        val visualGroups = visualClusters.mapNotNull { (ids, sim) ->
-            val ungrouped = ids.filter { it !in alreadyGroupedIds }.mapNotNull { allById[it] }
-            if (ungrouped.size < 2) return@mapNotNull null
-            val sortedBestFirst = ungrouped.sortedByDescending { it.sizeBytes }
-            DuplicateVideoGroup(
-                groupKey = "vis_${sortedBestFirst.first().id}",
-                sizeBytes = sortedBestFirst.first().sizeBytes,
-                durationMs = sortedBestFirst.first().durationMs,
-                videos = sortedBestFirst,
-                isVisualMatch = true,
-                similarityPercent = (sim * 100f).roundToInt().coerceIn(96, 100),
-            )
-        }
-
-        val combined = (base.duplicateGroups + visualGroups)
-            .sortedByDescending { it.reclaimableBytes }
-        return base.copy(duplicateGroups = combined)
+        val groups = duplicateFinderEngine.scan(allVideos)
+        return base.copy(duplicateGroups = groups)
     }
 
     fun deleteDuplicateCopies(group: DuplicateVideoGroup) {
         viewModelScope.launch {
-            val extras = group.videos.drop(1)
-            var deletedCount = 0
+            val keeper = group.recommendedKeeperId.ifEmpty { group.videos.firstOrNull()?.id.orEmpty() }
+            val extras = group.videos.filter { it.id != keeper }
+            val deletedIds = HashSet<String>()
             for (video in extras) {
-                if (libraryRepository.deleteVideo(video).isSuccess) deletedCount++
+                if (libraryRepository.deleteVideo(video).isSuccess) {
+                    deletedIds.add(video.id)
+                }
+            }
+            if (deletedIds.isNotEmpty()) {
+                visualIndexCoordinator.removeVectorsForVideos(deletedIds)
             }
             val updated = runStorageAnalysisWithVisualDupes()
             localState.update {
                 it.copy(
                     storageReport = updated,
-                    snackbarMessage = "Deleted $deletedCount duplicate file(s)",
+                    snackbarMessage = "Deleted ${deletedIds.size} duplicate file(s)",
                 )
             }
         }
@@ -457,7 +440,9 @@ class SourcesViewModel(
 
     fun deleteAnalyzedVideo(video: VideoItem) {
         viewModelScope.launch {
-            libraryRepository.deleteVideo(video)
+            if (libraryRepository.deleteVideo(video).isSuccess) {
+                visualIndexCoordinator.removeVectorsForVideos(setOf(video.id))
+            }
             val updated = runStorageAnalysisWithVisualDupes()
             localState.update {
                 it.copy(

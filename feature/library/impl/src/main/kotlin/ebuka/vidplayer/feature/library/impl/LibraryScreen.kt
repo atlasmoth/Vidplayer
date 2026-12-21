@@ -73,6 +73,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Dns
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FileCopy
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.FolderOff
@@ -206,6 +207,7 @@ fun LibraryScreen(
     val visualModelState by viewModel.visualModelState.collectAsStateWithLifecycle()
     val visualIndexProgress by viewModel.visualIndexProgress.collectAsStateWithLifecycle()
     val speechPacks by viewModel.speechPacks.collectAsStateWithLifecycle()
+    val duplicatesState by viewModel.duplicatesState.collectAsStateWithLifecycle()
     val promptSmartSearchSheet by viewModel.promptSmartSearchSheet.collectAsStateWithLifecycle()
     val metrics = rememberAdaptiveMetrics()
     val gridState = rememberLazyGridState()
@@ -218,6 +220,7 @@ fun LibraryScreen(
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newSmartCollectionSeedQuery by remember { mutableStateOf<String?>(null) }
     var showSmartSearchSheet by remember { mutableStateOf(false) }
+    var showDuplicatesSheet by remember { mutableStateOf(false) }
     var showRecentlyWatchedSidebar by remember { mutableStateOf(false) }
     var showFolderBrowserDialog by rememberSaveable { mutableStateOf(false) }
     var pendingOpenFolderBrowser by rememberSaveable { mutableStateOf(false) }
@@ -486,6 +489,19 @@ fun LibraryScreen(
 
                 WideNavigationRailItem(
                     railExpanded = railExpanded,
+                    selected = showDuplicatesSheet,
+                    onClick = { showDuplicatesSheet = true },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.FileCopy,
+                            contentDescription = "Duplicates",
+                        )
+                    },
+                    label = { Text("Duplicates") },
+                )
+
+                WideNavigationRailItem(
+                    railExpanded = railExpanded,
                     selected = false,
                     onClick = onOpenSources,
                     icon = {
@@ -520,6 +536,7 @@ fun LibraryScreen(
                     onRemoveSearchHistory = viewModel::onRemoveSearchHistoryEntry,
                     onClearSearchHistory = viewModel::onClearSearchHistory,
                     onOpenSmartSearch = { showSmartSearchSheet = true },
+                    onOpenDuplicates = { showDuplicatesSheet = true },
                     onSelectSource = viewModel::onSelectSource,
                     onSetLayoutMode = viewModel::onSetLayoutMode,
                     onAddFolder = requestAddFolder,
@@ -1112,6 +1129,24 @@ fun LibraryScreen(
             onDeleteSpeechPack = viewModel::onDeleteSpeechPack,
             onPickImageSearch = launchImageSearch,
             onDismiss = { showSmartSearchSheet = false },
+        )
+    }
+
+    if (showDuplicatesSheet) {
+        DuplicatesSheet(
+            state = duplicatesState,
+            onRescan = viewModel::scanDuplicates,
+            onSelectFilter = viewModel::onSelectDuplicateFilter,
+            onToggleSelectVideo = viewModel::onToggleDuplicateSelection,
+            onSelectAllExact = viewModel::onSelectAllExactDuplicates,
+            onClearSelection = viewModel::onClearDuplicateSelection,
+            onDeleteSelected = viewModel::onDeleteSelectedDuplicates,
+            onPlayVideo = { video ->
+                showDuplicatesSheet = false
+                onOpenVideo(video, null)
+            },
+            onEnsureThumbnail = viewModel::ensureThumbnail,
+            onDismiss = { showDuplicatesSheet = false },
         )
     }
 
@@ -1946,6 +1981,7 @@ private fun LibraryTopHeader(
     onRemoveSearchHistory: (String) -> Unit,
     onClearSearchHistory: () -> Unit,
     onOpenSmartSearch: () -> Unit,
+    onOpenDuplicates: () -> Unit,
     onSelectSource: (String?) -> Unit,
     onSetLayoutMode: (LibraryLayoutMode) -> Unit,
     onAddFolder: () -> Unit,
@@ -2059,6 +2095,12 @@ private fun LibraryTopHeader(
                                                 tint = if (visualSearchReady) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.onSecondaryContainer,
                                             )
                                         }
+                                    }
+                                    FilledTonalIconButton(onClick = onOpenDuplicates) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FileCopy,
+                                            contentDescription = "Duplicate Finder",
+                                        )
                                     }
                                 }
                                 if (state.isSyncing) {
