@@ -86,6 +86,7 @@ import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.Lan
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SdStorage
@@ -700,6 +701,13 @@ fun LibraryScreen(
                                     primaryActionLabel = "Clear search",
                                     onPrimaryAction = viewModel::onClearSearch,
                                 )
+                                state.viewMode == LibraryViewMode.HISTORY -> ExpressiveStatusCard(
+                                    icon = Icons.Rounded.History,
+                                    title = "No watch history yet",
+                                    message = "Videos you start or finish watching will appear here so you can jump right back in.",
+                                    primaryActionLabel = "Browse all videos",
+                                    onPrimaryAction = { viewModel.onSetViewMode(LibraryViewMode.ALL) },
+                                )
                                 state.viewMode == LibraryViewMode.FAVORITES -> ExpressiveStatusCard(
                                     icon = Icons.Rounded.Favorite,
                                     title = "No favorites yet",
@@ -787,7 +795,7 @@ fun LibraryScreen(
                                     }
 
                                     if (
-                                        state.viewMode == LibraryViewMode.ALL &&
+                                        state.viewMode == LibraryViewMode.HISTORY &&
                                         state.query.isBlank() &&
                                         state.visualQueryLabel == null &&
                                         state.continueWatching.isNotEmpty()
@@ -801,6 +809,7 @@ fun LibraryScreen(
                                                     viewModel.stopPreview()
                                                     onOpenVideo(video, null)
                                                 },
+                                                onInspectVideo = viewModel::onInspectVideo,
                                                 onEnsureThumbnail = viewModel::ensureThumbnail,
                                             )
                                         }
@@ -819,14 +828,14 @@ fun LibraryScreen(
                                     }
 
                                     if (
-                                        state.viewMode == LibraryViewMode.ALL &&
+                                        state.viewMode == LibraryViewMode.HISTORY &&
                                         state.query.isBlank() &&
                                         state.visualQueryLabel == null &&
                                         state.continueWatching.isNotEmpty()
                                     ) {
                                         item(span = { GridItemSpan(maxLineSpan) }) {
                                             SectionHeadingRow(
-                                                title = "Library",
+                                                title = "Recently watched",
                                                 count = state.videos.size,
                                             )
                                         }
@@ -956,7 +965,7 @@ fun LibraryScreen(
                                     }
 
                                     if (
-                                        state.viewMode == LibraryViewMode.ALL &&
+                                        state.viewMode == LibraryViewMode.HISTORY &&
                                         state.query.isBlank() &&
                                         state.visualQueryLabel == null &&
                                         state.continueWatching.isNotEmpty()
@@ -970,12 +979,13 @@ fun LibraryScreen(
                                                     viewModel.stopPreview()
                                                     onOpenVideo(video, null)
                                                 },
+                                                onInspectVideo = viewModel::onInspectVideo,
                                                 onEnsureThumbnail = viewModel::ensureThumbnail,
                                             )
                                         }
-                                        item(key = "library_heading") {
+                                        item(key = "history_heading") {
                                             SectionHeadingRow(
-                                                title = "Library",
+                                                title = "Recently watched",
                                                 count = state.videos.size,
                                             )
                                         }
@@ -1254,6 +1264,7 @@ fun LibraryScreen(
 private fun LibraryViewMode.navIcon(): ImageVector = when (this) {
     LibraryViewMode.ALL -> Icons.Rounded.VideoLibrary
     LibraryViewMode.FOLDERS -> Icons.Rounded.Folder
+    LibraryViewMode.HISTORY -> Icons.Rounded.History
     LibraryViewMode.FAVORITES -> Icons.Rounded.Favorite
     LibraryViewMode.PLAYLISTS -> Icons.AutoMirrored.Rounded.PlaylistPlay
 }
@@ -1487,6 +1498,7 @@ private fun ContinueWatchingShelf(
     progressMap: Map<String, ebuka.vidplayer.core.model.PlaybackProgress>,
     onOpenQueue: () -> Unit,
     onOpenVideo: (VideoItem) -> Unit,
+    onInspectVideo: (VideoItem) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
 ) {
     val playBadgeShape = MaterialShapes.Cookie9Sided.toShape()
@@ -1611,6 +1623,17 @@ private fun ContinueWatchingShelf(
                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                         )
                                     }
+                                }
+                                IconButton(
+                                    onClick = { onInspectVideo(video) },
+                                    modifier = Modifier.size(30.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MoreVert,
+                                        contentDescription = "More options for ${video.title}",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp),
+                                    )
                                 }
                             }
                             Box(
@@ -2380,6 +2403,7 @@ private fun EditorialSourceHeader(
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     val activeTitle = when (state.viewMode) {
+        LibraryViewMode.HISTORY -> "History"
         LibraryViewMode.FAVORITES -> "Favorites"
         LibraryViewMode.PLAYLISTS -> "Playlists"
         else -> state.activeSource?.name ?: if (state.sources.isEmpty()) "Vidplayer" else "All videos"

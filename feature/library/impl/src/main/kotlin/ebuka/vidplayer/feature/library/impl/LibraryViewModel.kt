@@ -196,6 +196,8 @@ class LibraryViewModel(
 
     private val videosFlow = queryParams.flatMapLatest { params ->
         when {
+            params.viewMode == LibraryViewMode.HISTORY ->
+                libraryRepository.observeRecentlyWatched(200)
             params.viewMode == LibraryViewMode.FAVORITES ->
                 libraryRepository.observeFavorites(params.query, params.sortField, params.sortDirection)
             params.viewMode == LibraryViewMode.PLAYLISTS && params.selectedPlaylistId != null ->
@@ -291,7 +293,29 @@ class LibraryViewModel(
         val visibleRawVideos = if (activeLocked) {
             emptyList()
         } else {
-            primary.videos.filter { it.sourceId !in lockedSourceIds }
+            primary.videos
+                .filter { it.sourceId !in lockedSourceIds }
+                .let { list ->
+                    if (prefs.libraryViewMode == LibraryViewMode.HISTORY) {
+                        val scoped = if (resolvedActiveId != null) {
+                            list.filter { it.sourceId == resolvedActiveId }
+                        } else {
+                            list
+                        }
+                        val q = liveQuery.trim()
+                        if (q.isEmpty()) {
+                            scoped
+                        } else {
+                            scoped.filter {
+                                it.title.contains(q, ignoreCase = true) ||
+                                    it.fileName.contains(q, ignoreCase = true) ||
+                                    it.relativePath.contains(q, ignoreCase = true)
+                            }
+                        }
+                    } else {
+                        list
+                    }
+                }
         }
 
         val allVisibleById = if (activeLocked) {
