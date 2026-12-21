@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.util.LruCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
@@ -28,6 +29,7 @@ class SeekPreviewExtractor(private val context: Context) {
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
 
+    private val frameCache = LruCache<Long, Bitmap>(64)
     private var retriever: MediaMetadataRetriever? = null
     private var boundUri: String? = null
     private var lastExtractedBucket: Long = Long.MIN_VALUE
@@ -41,8 +43,14 @@ class SeekPreviewExtractor(private val context: Context) {
                 val bucket = positionMs / 500L
                 if (bucket == lastExtractedBucket && _previewBitmap.value != null) return@collect
                 lastExtractedBucket = bucket
+                val cached = frameCache.get(bucket)
+                if (cached != null && !cached.isRecycled) {
+                    _previewBitmap.value = cached
+                    return@collect
+                }
                 val bmp = decodeFrame(positionMs)
                 if (bmp != null) {
+                    frameCache.put(bucket, bmp)
                     _previewBitmap.value = bmp
                 }
             }
@@ -53,6 +61,7 @@ class SeekPreviewExtractor(private val context: Context) {
         if (boundUri == uriString) return
         scope.launch {
             releaseRetrieverInternal()
+            frameCache.evictAll()
             boundUri = uriString
             lastExtractedBucket = Long.MIN_VALUE
             _previewBitmap.value = null
@@ -87,6 +96,7 @@ class SeekPreviewExtractor(private val context: Context) {
     fun release() {
         scope.launch {
             releaseRetrieverInternal()
+            frameCache.evictAll()
             boundUri = null
             _previewBitmap.value = null
         }
@@ -100,8 +110,8 @@ class SeekPreviewExtractor(private val context: Context) {
                 r.getScaledFrameAtTime(
                     timeUs,
                     MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                    320,
-                    180,
+                    416,
+                    234,
                 )
             } else {
                 r.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
