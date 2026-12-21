@@ -877,7 +877,6 @@ class PlayerViewModel(
             equalizerController.attachToSession(player.audioSessionId)
         }
         seekPreviewExtractor.bind(video.uri)
-        filmstripExtractor.bind(video.uri)
         ambientGlowSampler.bind(video.uri)
         pushLiveNotification(force = true)
 
@@ -894,12 +893,8 @@ class PlayerViewModel(
 
     fun requestSeekPreview(positionMs: Long) {
         if (snapshot.value.activeVideo == null) return
-        val dur = player.duration.coerceAtLeast(snapshot.value.durationMs)
         snapshot.update { it.copy(seekPreviewPositionMs = positionMs) }
         seekPreviewExtractor.requestFrameAt(positionMs)
-        if (uiState.value.filmstripScrubEnabled && dur > 0L) {
-            filmstripExtractor.requestFilmstrip(positionMs, dur)
-        }
     }
 
     fun clearSeekPreview() {

@@ -71,7 +71,7 @@ class PreferencesRepository(private val context: Context) {
             preferredAudioLang = prefs[KEY_PREF_AUDIO_LANG] ?: "",
             preferredSubtitleLang = prefs[KEY_PREF_SUB_LANG] ?: "",
             skipSilenceEnabled = prefs[KEY_SKIP_SILENCE] ?: false,
-            filmstripScrubEnabled = prefs[KEY_FILMSTRIP_SCRUB] ?: true,
+            filmstripScrubEnabled = false,
             volume = (prefs[KEY_VOLUME] ?: 1f).coerceIn(0f, 1f),
             muted = prefs[KEY_MUTED] ?: false,
             playbackSpeed = (prefs[KEY_PLAYBACK_SPEED] ?: 1f).coerceIn(0.25f, 3f),

@@ -32,6 +32,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -1430,21 +1432,23 @@ private fun VideoStage(
                     }
 
                     if (previewTargetMs != null) {
-                        Box(
-                            modifier = Modifier.fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
+                        val thumbFraction = (previewTargetMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 4.dp),
                         ) {
-                            if (state.filmstripScrubEnabled && state.filmstripFrames.isNotEmpty()) {
-                                FilmstripScrubberCard(
-                                    frames = state.filmstripFrames,
-                                    positionMs = previewTargetMs,
-                                    chapterTitle = findChapterTitle(state.chapters, previewTargetMs),
-                                )
-                            } else {
+                            val cardWidth = 224.dp.coerceAtMost(maxWidth)
+                            val timeLabelPadding = 48.dp
+                            val usableTrack = (maxWidth - timeLabelPadding * 2).coerceAtLeast(1.dp)
+                            val idealCenter = timeLabelPadding + usableTrack * thumbFraction
+                            val xOffset = (idealCenter - cardWidth / 2f).coerceIn(0.dp, (maxWidth - cardWidth).coerceAtLeast(0.dp))
+                            Box(modifier = Modifier.offset(x = xOffset)) {
                                 SeekPreviewThumbnailCard(
                                     bitmap = state.seekPreviewBitmap,
                                     positionMs = previewTargetMs,
                                     chapterTitle = findChapterTitle(state.chapters, previewTargetMs),
+                                    cardWidth = cardWidth,
                                 )
                             }
                         }
@@ -1701,13 +1705,7 @@ private fun VideoStage(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    if (state.filmstripScrubEnabled && state.filmstripFrames.isNotEmpty()) {
-                        FilmstripScrubberCard(
-                            frames = state.filmstripFrames,
-                            positionMs = hud.targetMs,
-                            chapterTitle = findChapterTitle(state.chapters, hud.targetMs),
-                        )
-                    } else if (state.seekPreviewBitmap != null) {
+                    if (state.seekPreviewBitmap != null) {
                         SeekPreviewThumbnailCard(
                             bitmap = state.seekPreviewBitmap,
                             positionMs = hud.targetMs,
@@ -1804,126 +1802,69 @@ private fun VideoStage(
 }
 
 @Composable
-private fun FilmstripScrubberCard(
-    frames: List<FilmstripFrame>,
-    positionMs: Long,
-    chapterTitle: String?,
-) {
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = Color(0xEB0A1118),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
-        shadowElevation = 10.dp,
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                frames.forEach { frame ->
-                    val widthDp = if (frame.isCenter) 136.dp else 88.dp
-                    val borderColor = if (frame.isCenter) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        Color.White.copy(alpha = 0.14f)
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(if (frame.isCenter) 10.dp else 7.dp),
-                        border = BorderStroke(if (frame.isCenter) 2.dp else 1.dp, borderColor),
-                        color = Color(0xFF141E28),
-                        modifier = Modifier
-                            .width(widthDp)
-                            .aspectRatio(16f / 9f),
-                    ) {
-                        val bmp = frame.bitmap
-                        if (bmp != null && !bmp.isRecycled) {
-                            Image(
-                                bitmap = bmp.asImageBitmap(),
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = VideoFormats.formatDurationMs(positionMs),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White,
-                )
-                if (!chapterTitle.isNullOrBlank()) {
-                    Text(
-                        text = "· $chapterTitle",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.78f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun SeekPreviewThumbnailCard(
     bitmap: Bitmap?,
     positionMs: Long,
     chapterTitle: String?,
+    cardWidth: androidx.compose.ui.unit.Dp = 224.dp,
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xE80A1118),
-        border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.28f)),
-        shadowElevation = 8.dp,
+    Column(
+        modifier = Modifier.width(cardWidth),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Column(
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = Color(0xFF0C1219),
+            border = BorderStroke(1.5.dp, Color.White.copy(alpha = 0.85f)),
+            shadowElevation = 12.dp,
             modifier = Modifier
-                .width(196.dp)
-                .padding(6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f),
         ) {
-            if (bitmap != null && !bitmap.isRecycled) {
-                Image(
-                    bitmap = bitmap.asImageBitmap(),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (bitmap != null && !bitmap.isRecycled) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color(0xFF141E28)),
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xCC060A0F),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(9.dp)),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(9.dp))
-                        .background(Color(0xFF141E28)),
-                )
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 6.dp),
+                ) {
+                    Text(
+                        text = VideoFormats.formatDurationMs(positionMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp),
+                    )
+                }
             }
-            Text(
-                text = VideoFormats.formatDurationMs(positionMs),
-                style = MaterialTheme.typography.labelLarge,
-                color = Color.White,
-            )
-            if (!chapterTitle.isNullOrBlank()) {
+        }
+        if (!chapterTitle.isNullOrBlank()) {
+            Surface(
+                shape = CircleShape,
+                color = Color(0xC8080D13),
+            ) {
                 Text(
                     text = chapterTitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = Color.White.copy(alpha = 0.92f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
                 )
             }
         }
