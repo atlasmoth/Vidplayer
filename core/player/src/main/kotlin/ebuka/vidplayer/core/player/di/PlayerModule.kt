@@ -13,6 +13,7 @@ import ebuka.vidplayer.core.player.LocalCastHttpServer
 import ebuka.vidplayer.core.player.MediaTechInspector
 import ebuka.vidplayer.core.player.MiniPlayerCoordinator
 import ebuka.vidplayer.core.player.NetworkCredentialStore
+import ebuka.vidplayer.core.player.PipController
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.SeekPreviewExtractor
 import ebuka.vidplayer.core.player.SubtitleSearchService
@@ -29,6 +30,7 @@ val playerCoreModule = module {
     single { SeekPreviewExtractor(androidContext()) }
     single { FilmstripExtractor(androidContext()) }
     single { MiniPlayerCoordinator() }
+    single { PipController(androidContext()) }
     single { AmbientGlowSampler(androidContext()) }
     single { FrameCaptureHelper(androidContext()) }
     single { ChapterExtractor(androidContext()) }
