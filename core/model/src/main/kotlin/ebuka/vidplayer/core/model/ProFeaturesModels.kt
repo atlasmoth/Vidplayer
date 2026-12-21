@@ -25,16 +25,43 @@ data class FolderPlaybackProfile(
     val preferredSubtitleLang: String = "",
 )
 
+enum class DuplicateMatchKind(val label: String, val badgeLabel: String) {
+    EXACT("Exact Copies", "Exact Copy"),
+    REENCODE("Re-encodes", "Re-encode"),
+    TRIMMED_CLIP("Shorter Clips", "Shorter Clip"),
+}
+
+data class DuplicateScanProgress(
+    val isScanning: Boolean = false,
+    val stageLabel: String = "",
+    val processed: Int = 0,
+    val total: Int = 0,
+) {
+    val fraction: Float
+        get() = if (total > 0) (processed.toFloat() / total.toFloat()).coerceIn(0f, 1f) else 0f
+}
+
 data class DuplicateVideoGroup(
     val groupKey: String,
     val sizeBytes: Long,
     val durationMs: Long,
     val videos: List<VideoItem>,
-    val isVisualMatch: Boolean = false,
+    val kind: DuplicateMatchKind = DuplicateMatchKind.EXACT,
+    val recommendedKeeperId: String = videos.firstOrNull()?.id.orEmpty(),
+    val isVisualMatch: Boolean = kind != DuplicateMatchKind.EXACT,
     val similarityPercent: Int? = null,
 ) {
+    val isExactByteMatch: Boolean
+        get() = kind == DuplicateMatchKind.EXACT
+
     val reclaimableBytes: Long
-        get() = if (videos.size <= 1) 0L else videos.drop(1).sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        get() {
+            if (videos.size <= 1) return 0L
+            val keeper = recommendedKeeperId.ifEmpty { videos.first().id }
+            return videos
+                .filter { it.id != keeper }
+                .sumOf { it.sizeBytes.coerceAtLeast(0L) }
+        }
 }
 
 data class StorageAnalysisReport(
