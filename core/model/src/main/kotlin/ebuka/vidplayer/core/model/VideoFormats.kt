@@ -31,7 +31,7 @@ object VideoFormats {
         for (ch in id) {
             hash = hash * 31 + ch.code
         }
-        return (abs(hash) % 360).toFloat()
+        return ((hash and 0x7fffffff) % 360).toFloat()
     }
 
     fun formatBytes(bytes: Long): String {
@@ -64,7 +64,8 @@ object VideoFormats {
 
     fun formatSignedDeltaMs(deltaMs: Long): String {
         val prefix = if (deltaMs >= 0L) "+" else "−"
-        return "$prefix${formatDurationMs(abs(deltaMs))}"
+        val magnitude = if (deltaMs == Long.MIN_VALUE) Long.MAX_VALUE else abs(deltaMs)
+        return "$prefix${formatDurationMs(magnitude)}"
     }
 
     fun formatDate(epochMs: Long): String {
