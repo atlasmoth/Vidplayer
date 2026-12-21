@@ -42,11 +42,14 @@ class Navigator(
         if (intent == null) return false
         if (intent.data == null && intent.action != Intent.ACTION_VIEW) return false
 
-        val request = DeepLinkRequest(intent)
-        val matchResult = deepLinkMatchers
-            .mapNotNull { matcher -> matcher.match(request) }
-            .maxOrNull() ?: return false
+        val matchResult = runCatching {
+            val request = DeepLinkRequest(intent)
+            deepLinkMatchers
+                .mapNotNull { matcher -> runCatching { matcher.match(request) }.getOrNull() }
+                .maxOrNull()
+        }.getOrNull() ?: return false
 
+        if (matchResult.backStack.isEmpty()) return false
         backStack.clear()
         backStack.addAll(matchResult.backStack)
         return true
