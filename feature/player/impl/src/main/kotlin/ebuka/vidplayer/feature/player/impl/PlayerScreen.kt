@@ -161,6 +161,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import java.util.Locale
+import android.graphics.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -181,10 +184,7 @@ fun PlayerScreen(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val configuration = LocalConfiguration.current
-    val isInPip = remember(configuration, activity) {
-        activity?.isInPictureInPictureMode == true
-    }
+    val isInPip by viewModel.pipController.isInPipMode.collectAsStateWithLifecycle()
 
     val queueListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -341,9 +341,9 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(activity, isFullscreen) {
+    DisposableEffect(activity, isFullscreen, isInPip) {
         val window = activity?.window
-        if (window != null && !isClosing) {
+        if (window != null && !isClosing && !isInPip) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -360,7 +360,7 @@ fun PlayerScreen(
             }
         }
         onDispose {
-            if (!isClosing) {
+            if (!isClosing && !isInPip) {
                 restoreWindowChrome()
             }
         }
@@ -453,15 +453,39 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(
+        activity,
+        state.activeVideo?.id,
+        state.activeVideo?.title,
+        state.isPlaying,
+        state.isCasting,
+        isClosing,
+        state.videoWidth,
+        state.videoHeight,
+        state.seekStepSeconds,
+    ) {
+        viewModel.pipController.updatePlayback(
+            activity = activity,
+            isPlayerActive = state.activeVideo != null && !isClosing,
+            isPlaying = state.isPlaying,
+            isCasting = state.isCasting,
+            isClosing = isClosing,
+            videoWidth = state.videoWidth,
+            videoHeight = state.videoHeight,
+            seekStepSeconds = state.seekStepSeconds,
+            title = state.activeVideo?.title,
+        )
+    }
+
+    DisposableEffect(activity) {
+        onDispose {
+            viewModel.pipController.reset(activity)
+        }
+    }
+
     val enterPip: () -> Unit = {
-        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            try {
-                activity.enterPictureInPictureMode(params)
-            } catch (_: Exception) {
-            }
+        if (activity != null) {
+            viewModel.pipController.enterPip(activity)
         }
     }
 
@@ -1015,11 +1039,27 @@ private fun VideoStage(
                     }
                 }
             } else {
+                val stageContext = LocalContext.current
+                val stageActivity = remember(stageContext) { stageContext.findActivity() }
                 ContentFrame(
                     player = viewModel.player,
                     contentScale = contentScale,
                     modifier = Modifier
                         .fillMaxSize()
+                        .onGloballyPositioned { coords ->
+                            val b = coords.boundsInWindow()
+                            if (b.width > 1f && b.height > 1f) {
+                                viewModel.pipController.updateSourceRect(
+                                    stageActivity,
+                                    Rect(
+                                        b.left.roundToInt(),
+                                        b.top.roundToInt(),
+                                        b.right.roundToInt(),
+                                        b.bottom.roundToInt(),
+                                    ),
+                                )
+                            }
+                        }
                         .graphicsLayer {
                             scaleX = videoZoom * flipH
                             scaleY = videoZoom * flipV

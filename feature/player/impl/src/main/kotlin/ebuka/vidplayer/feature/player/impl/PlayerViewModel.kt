@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
@@ -69,6 +70,8 @@ import ebuka.vidplayer.core.player.FrameCaptureHelper
 import ebuka.vidplayer.core.player.LivePlaybackCommand
 import ebuka.vidplayer.core.player.LivePlaybackNotificationManager
 import ebuka.vidplayer.core.player.MiniPlayerCoordinator
+import ebuka.vidplayer.core.player.PipCommand
+import ebuka.vidplayer.core.player.PipController
 import ebuka.vidplayer.core.player.PreviewPlayerController
 import ebuka.vidplayer.core.player.PreviewState
 import ebuka.vidplayer.core.player.SeekPreviewExtractor
@@ -174,6 +177,8 @@ data class PlayerUiState(
     val previewState: PreviewState = PreviewState(),
     val aiDubEnabled: Boolean = false,
     val aiDubVoiceId: String = "kokoro_af_bella",
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
 )
 
 private data class PlaybackSnapshot(
@@ -211,6 +216,8 @@ private data class PlaybackSnapshot(
     val dualVideo: VideoItem? = null,
     val dualSyncEnabled: Boolean = true,
     val dualAudioFocus: Int = 0,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
 )
 
 private data class CastUiSnapshot(
@@ -232,6 +239,7 @@ class PlayerViewModel(
     private val seekPreviewExtractor: SeekPreviewExtractor,
     private val filmstripExtractor: FilmstripExtractor,
     private val miniPlayerCoordinator: MiniPlayerCoordinator,
+    val pipController: PipController,
     private val frameCaptureHelper: FrameCaptureHelper,
     private val chapterExtractor: ChapterExtractor,
     private val audioEnhancer: AudioEnhancerController,
@@ -532,6 +540,8 @@ class PlayerViewModel(
             previewState = secondary.preview,
             aiDubEnabled = prefs.aiDubEnabled,
             aiDubVoiceId = prefs.aiDubVoiceId,
+            videoWidth = snap.videoWidth,
+            videoHeight = snap.videoHeight,
         )
     }.stateIn(
         scope = viewModelScope,
@@ -543,6 +553,13 @@ class PlayerViewModel(
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
             audioEnhancer.attachToSession(audioSessionId)
             equalizerController.attachToSession(audioSessionId)
+        }
+
+        override fun onVideoSizeChanged(videoSize: VideoSize) {
+            if (videoSize.width > 0 && videoSize.height > 0) {
+                val effectiveW = (videoSize.width * videoSize.pixelWidthHeightRatio).toInt().coerceAtLeast(1)
+                snapshot.update { it.copy(videoWidth = effectiveW, videoHeight = videoSize.height) }
+            }
         }
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -647,6 +664,7 @@ class PlayerViewModel(
         player.addListener(playerListener)
         applyStoredPreferences()
         observeLiveNotificationCommands()
+        observePipCommands()
         startPositionTicker()
     }
 
@@ -2192,6 +2210,19 @@ class PlayerViewModel(
                     LivePlaybackCommand.SEEK_FORWARD -> seekBy(stepMs)
                     LivePlaybackCommand.NEXT -> playNext()
                     LivePlaybackCommand.DISMISSED -> Unit
+                }
+            }
+        }
+    }
+
+    private fun observePipCommands() {
+        viewModelScope.launch {
+            pipController.commands.collect { command ->
+                val stepMs = uiState.value.seekStepSeconds * 1_000L
+                when (command) {
+                    PipCommand.TOGGLE_PLAY_PAUSE -> togglePlayPause()
+                    PipCommand.SEEK_BACK -> seekBy(-stepMs)
+                    PipCommand.SEEK_FORWARD -> seekBy(stepMs)
                 }
             }
         }

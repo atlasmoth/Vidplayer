@@ -53,6 +53,7 @@ val playerFeatureModule = module {
             seekPreviewExtractor = get(),
             filmstripExtractor = get(),
             miniPlayerCoordinator = get(),
+            pipController = get(),
             frameCaptureHelper = get(),
             chapterExtractor = get(),
             audioEnhancer = get(),

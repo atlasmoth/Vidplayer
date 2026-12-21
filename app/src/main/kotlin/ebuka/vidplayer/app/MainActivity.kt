@@ -34,6 +34,7 @@ import ebuka.vidplayer.core.designsystem.theme.VidplayerTheme
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.navigation.Navigator
 import ebuka.vidplayer.core.player.MiniPlayerCoordinator
+import ebuka.vidplayer.core.player.PipController
 import ebuka.vidplayer.core.search.VisualIndexCoordinator
 import ebuka.vidplayer.feature.library.api.LibraryKey
 import ebuka.vidplayer.feature.player.api.PlayerKey
@@ -52,6 +53,7 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
     private val navigator: Navigator by inject()
     private val preferencesRepository: PreferencesRepository by inject()
     private val miniPlayerCoordinator: MiniPlayerCoordinator by inject()
+    private val pipController: PipController by inject()
     private val visualIndexCoordinator: VisualIndexCoordinator by inject()
 
     private val notificationPermissionRequest = registerForActivityResult(
@@ -75,6 +77,11 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
 
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
+        }
+
+        pipController.setInPipMode(isInPictureInPictureMode)
+        addOnPictureInPictureModeChangedListener { info ->
+            pipController.setInPipMode(info.isInPictureInPictureMode)
         }
 
         setContent {
@@ -112,6 +119,11 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
                     )
 
                     val isOnPlayerScreen = navigator.backStack.lastOrNull() is PlayerKey
+                    androidx.compose.runtime.LaunchedEffect(isOnPlayerScreen) {
+                        if (!isOnPlayerScreen) {
+                            pipController.reset(this@MainActivity)
+                        }
+                    }
                     FloatingMiniPlayerHost(
                         coordinator = miniPlayerCoordinator,
                         visible = !isOnPlayerScreen,
@@ -121,6 +133,13 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
                     )
                 }
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (pipController.shouldAutoEnter() && !isInPictureInPictureMode) {
+            pipController.enterPip(this)
         }
     }
 
