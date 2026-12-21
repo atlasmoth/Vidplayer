@@ -140,8 +140,11 @@ class WifiTransferServer(
                         val rawName = query.split('&')
                             .firstOrNull { it.startsWith("name=") }
                             ?.substringAfter('=')
-                            ?.let { try { URLDecoder.decode(it, "UTF-8") } catch (_: Exception) { it } }
+                            ?.let { runCatching { URLDecoder.decode(it, "UTF-8") }.getOrDefault(it) }
                             ?.substringAfterLast('/')
+                            ?.substringAfterLast('\\')
+                            ?.replace(Regex("[^A-Za-z0-9._\\- ]"), "_")
+                            ?.trimStart('.')
                             ?.ifBlank { "upload_${System.currentTimeMillis()}.mp4" }
                             ?: "upload_${System.currentTimeMillis()}.mp4"
 
@@ -159,7 +162,8 @@ class WifiTransferServer(
                         }
                     }
                     method == "GET" && path.startsWith("/stream/") -> {
-                        val videoId = URLDecoder.decode(path.removePrefix("/stream/"), "UTF-8")
+                        val rawId = path.removePrefix("/stream/")
+                        val videoId = runCatching { URLDecoder.decode(rawId, "UTF-8") }.getOrDefault(rawId)
                         val video = runBlocking { videoDao.getById(videoId) }
                         if (video == null) {
                             writeBytes(out, "404 Not Found", "text/plain", "Not found".toByteArray())
@@ -237,8 +241,9 @@ class WifiTransferServer(
                 val spec = rangeHeader.removePrefix("bytes=").substringBefore(',')
                 val dash = spec.indexOf('-')
                 if (dash >= 0) {
-                    start = spec.substring(0, dash).toLongOrNull() ?: 0L
-                    end = (spec.substring(dash + 1).toLongOrNull() ?: (totalLen - 1L)).coerceAtMost(totalLen - 1L)
+                    val lastByte = (totalLen - 1L).coerceAtLeast(0L)
+                    start = (spec.substring(0, dash).toLongOrNull() ?: 0L).coerceIn(0L, lastByte)
+                    end = (spec.substring(dash + 1).toLongOrNull() ?: lastByte).coerceIn(start, lastByte)
                     partial = true
                 }
             }

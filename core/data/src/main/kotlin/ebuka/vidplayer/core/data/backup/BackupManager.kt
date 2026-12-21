@@ -58,9 +58,22 @@ class BackupManager(
 
     suspend fun importBackup(srcUri: Uri): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
-            val raw = context.contentResolver.openInputStream(srcUri)?.use { input ->
-                input.readBytes().toString(Charsets.UTF_8)
+            val rawBytes = context.contentResolver.openInputStream(srcUri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val read = input.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > MAX_BACKUP_BYTES) {
+                        error("Backup file is too large (max 16 MB)")
+                    }
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray()
             } ?: error("Could not read backup file")
+            val raw = rawBytes.toString(Charsets.UTF_8)
 
             val payload = json.decodeFromString<VidplayerBackupPayload>(raw)
 
@@ -93,5 +106,9 @@ class BackupManager(
 
             "Restored ${payload.playlists.size} playlists, ${payload.bookmarks.size} bookmarks & ${payload.progress.size} resume points"
         }
+    }
+
+    companion object {
+        private const val MAX_BACKUP_BYTES = 16 * 1024 * 1024
     }
 }
