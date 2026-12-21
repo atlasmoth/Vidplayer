@@ -1,5 +1,6 @@
 package ebuka.vidplayer.core.search.di
 
+import ebuka.vidplayer.core.search.DuplicateFinderEngine
 import ebuka.vidplayer.core.search.KeyframeSampler
 import ebuka.vidplayer.core.search.LiteRtEmbeddingClient
 import ebuka.vidplayer.core.search.ObjectBoxStoreProvider
@@ -23,6 +24,7 @@ val searchModule = module {
     single { VisualModelManager(androidContext(), get()) }
     single { LiteRtEmbeddingClient(get(), get()) }
     single { VectorIndexStore(get()) }
+    single { DuplicateFinderEngine(androidContext(), get()) }
     single { KeyframeSampler(androidContext()) }
     single {
         VisualIndexCoordinator(
