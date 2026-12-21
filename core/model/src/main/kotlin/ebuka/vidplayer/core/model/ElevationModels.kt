@@ -6,6 +6,7 @@ import kotlinx.serialization.Serializable
 enum class LibraryViewMode(val label: String) {
     ALL("All"),
     FOLDERS("Folders"),
+    HISTORY("History"),
     FAVORITES("Favorites"),
     PLAYLISTS("Playlists"),
 }
