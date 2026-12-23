@@ -73,6 +73,23 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".StandalonePlayerActivity"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboard|keyboardHidden|navigation"
+            android:documentLaunchMode="always"
+            android:exported="false"
+            android:launchMode="standard"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Vidplayer"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="ebuka.vidplayer.app.ACTION_OPEN_IN_NEW_WINDOW" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
         <service
             android:name="ebuka.vidplayer.core.player.PlaybackService"
             android:exported="false"
