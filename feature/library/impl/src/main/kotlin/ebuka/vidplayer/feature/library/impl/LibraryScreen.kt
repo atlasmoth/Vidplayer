@@ -220,6 +220,7 @@ fun LibraryScreen(
     val fragmentActivity = remember(context) { context.findFragmentActivity() }
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newSmartCollectionSeedQuery by remember { mutableStateOf<String?>(null) }
+    var pendingClearHistoryAction by remember { mutableStateOf<ClearHistoryAction?>(null) }
     var showSmartSearchSheet by remember { mutableStateOf(false) }
     var showDuplicatesSheet by remember { mutableStateOf(false) }
     var showRecentlyWatchedSidebar by remember { mutableStateOf(false) }
@@ -314,6 +315,21 @@ fun LibraryScreen(
         val msg = state.actionMessage ?: return@LaunchedEffect
         snackbarHostState.showSnackbar(msg)
         viewModel.consumeActionMessage()
+    }
+
+    LaunchedEffect(state.hasSubfolders, state.viewMode, state.isSyncing, state.sources.isNotEmpty()) {
+        if (
+            state.sources.isNotEmpty() &&
+            !state.isSyncing &&
+            !state.hasSubfolders &&
+            state.viewMode == LibraryViewMode.FOLDERS
+        ) {
+            viewModel.onSetViewMode(LibraryViewMode.ALL)
+        }
+    }
+
+    val visibleViewModes = remember(state.hasSubfolders) {
+        LibraryViewMode.entries.filter { it != LibraryViewMode.FOLDERS || state.hasSubfolders }
     }
 
     LaunchedEffect(gridState.isScrollInProgress, listState.isScrollInProgress) {
@@ -445,7 +461,7 @@ fun LibraryScreen(
                 },
             ) {
                 val railExpanded = railState.targetValue == WideNavigationRailValue.Expanded
-                LibraryViewMode.entries.forEach { mode ->
+                visibleViewModes.forEach { mode ->
                     WideNavigationRailItem(
                         railExpanded = railExpanded,
                         selected = state.viewMode == mode,
@@ -552,7 +568,7 @@ fun LibraryScreen(
                     ShortNavigationBar(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     ) {
-                        LibraryViewMode.entries.forEach { mode ->
+                        visibleViewModes.forEach { mode ->
                             ShortNavigationBarItem(
                                 selected = state.viewMode == mode,
                                 onClick = { viewModel.onSetViewMode(mode) },
@@ -701,12 +717,25 @@ fun LibraryScreen(
                                     primaryActionLabel = "Clear search",
                                     onPrimaryAction = viewModel::onClearSearch,
                                 )
+                                state.viewMode == LibraryViewMode.HISTORY && state.historyFilter == HistoryFilter.IN_PROGRESS -> ExpressiveStatusCard(
+                                    icon = Icons.Rounded.History,
+                                    title = "No videos in progress",
+                                    message = "All videos in your watch history are finished.",
+                                    primaryActionLabel = "Show all history",
+                                    onPrimaryAction = { viewModel.onSetHistoryFilter(HistoryFilter.ALL) },
+                                )
                                 state.viewMode == LibraryViewMode.HISTORY -> ExpressiveStatusCard(
                                     icon = Icons.Rounded.History,
                                     title = "No watch history yet",
                                     message = "Videos you start or finish watching will appear here so you can jump right back in.",
                                     primaryActionLabel = "Browse all videos",
                                     onPrimaryAction = { viewModel.onSetViewMode(LibraryViewMode.ALL) },
+                                    secondaryActionLabel = if (state.searchHistory.isNotEmpty()) "Clear search history" else null,
+                                    onSecondaryAction = if (state.searchHistory.isNotEmpty()) {
+                                        { pendingClearHistoryAction = ClearHistoryAction.SEARCH_ONLY }
+                                    } else {
+                                        null
+                                    },
                                 )
                                 state.viewMode == LibraryViewMode.FAVORITES -> ExpressiveStatusCard(
                                     icon = Icons.Rounded.Favorite,
@@ -797,20 +826,17 @@ fun LibraryScreen(
                                     if (
                                         state.viewMode == LibraryViewMode.HISTORY &&
                                         state.query.isBlank() &&
-                                        state.visualQueryLabel == null &&
-                                        state.continueWatching.isNotEmpty()
+                                        state.visualQueryLabel == null
                                     ) {
                                         item(span = { GridItemSpan(maxLineSpan) }) {
-                                            ContinueWatchingShelf(
-                                                videos = state.continueWatching,
-                                                progressMap = state.progressMap,
-                                                onOpenQueue = { showRecentlyWatchedSidebar = true },
-                                                onOpenVideo = { video ->
-                                                    viewModel.stopPreview()
-                                                    onOpenVideo(video, null)
-                                                },
-                                                onInspectVideo = viewModel::onInspectVideo,
-                                                onEnsureThumbnail = viewModel::ensureThumbnail,
+                                            HistoryHeaderBar(
+                                                totalCount = state.videos.size,
+                                                inProgressCount = state.continueWatching.size,
+                                                selectedFilter = state.historyFilter,
+                                                hasWatchHistory = state.recentlyWatched.isNotEmpty() || state.continueWatching.isNotEmpty(),
+                                                hasSearchHistory = state.searchHistory.isNotEmpty(),
+                                                onSelectFilter = viewModel::onSetHistoryFilter,
+                                                onRequestClear = { pendingClearHistoryAction = it },
                                             )
                                         }
                                     }
@@ -823,20 +849,6 @@ fun LibraryScreen(
                                             FolderGridCard(
                                                 folder = folder,
                                                 onClick = { viewModel.onEnterFolder(folder.path) },
-                                            )
-                                        }
-                                    }
-
-                                    if (
-                                        state.viewMode == LibraryViewMode.HISTORY &&
-                                        state.query.isBlank() &&
-                                        state.visualQueryLabel == null &&
-                                        state.continueWatching.isNotEmpty()
-                                    ) {
-                                        item(span = { GridItemSpan(maxLineSpan) }) {
-                                            SectionHeadingRow(
-                                                title = "Recently watched",
-                                                count = state.videos.size,
                                             )
                                         }
                                     }
@@ -967,26 +979,17 @@ fun LibraryScreen(
                                     if (
                                         state.viewMode == LibraryViewMode.HISTORY &&
                                         state.query.isBlank() &&
-                                        state.visualQueryLabel == null &&
-                                        state.continueWatching.isNotEmpty()
+                                        state.visualQueryLabel == null
                                     ) {
-                                        item(key = "continue_watching") {
-                                            ContinueWatchingShelf(
-                                                videos = state.continueWatching,
-                                                progressMap = state.progressMap,
-                                                onOpenQueue = { showRecentlyWatchedSidebar = true },
-                                                onOpenVideo = { video ->
-                                                    viewModel.stopPreview()
-                                                    onOpenVideo(video, null)
-                                                },
-                                                onInspectVideo = viewModel::onInspectVideo,
-                                                onEnsureThumbnail = viewModel::ensureThumbnail,
-                                            )
-                                        }
-                                        item(key = "history_heading") {
-                                            SectionHeadingRow(
-                                                title = "Recently watched",
-                                                count = state.videos.size,
+                                        item(key = "history_header") {
+                                            HistoryHeaderBar(
+                                                totalCount = state.videos.size,
+                                                inProgressCount = state.continueWatching.size,
+                                                selectedFilter = state.historyFilter,
+                                                hasWatchHistory = state.recentlyWatched.isNotEmpty() || state.continueWatching.isNotEmpty(),
+                                                hasSearchHistory = state.searchHistory.isNotEmpty(),
+                                                onSelectFilter = viewModel::onSetHistoryFilter,
+                                                onRequestClear = { pendingClearHistoryAction = it },
                                             )
                                         }
                                     }
@@ -1258,6 +1261,189 @@ fun LibraryScreen(
                 TextButton(onClick = { showNewPlaylistDialog = false }) { Text("Cancel") }
             },
         )
+    }
+
+    pendingClearHistoryAction?.let { action ->
+        val (dialogTitle, dialogBody, confirmLabel) = when (action) {
+            ClearHistoryAction.WATCH_ONLY -> Triple(
+                "Clear watch history?",
+                "This removes all watch history and saved playback resume positions. Your video files will not be touched.",
+                "Clear watch history",
+            )
+            ClearHistoryAction.SEARCH_ONLY -> Triple(
+                "Clear search history?",
+                "This removes all saved text, image, and video search queries.",
+                "Clear search history",
+            )
+            ClearHistoryAction.ALL -> Triple(
+                "Clear all history?",
+                "This removes all watch history, saved playback resume positions, and search history. Your video files will not be touched.",
+                "Clear all",
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { pendingClearHistoryAction = null },
+            title = { Text(dialogTitle) },
+            text = { Text(dialogBody) },
+            confirmButton = {
+                Button(
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError,
+                    ),
+                    onClick = {
+                        when (action) {
+                            ClearHistoryAction.WATCH_ONLY -> viewModel.onClearWatchHistory()
+                            ClearHistoryAction.SEARCH_ONLY -> viewModel.onClearSearchHistory()
+                            ClearHistoryAction.ALL -> viewModel.onClearAllHistory()
+                        }
+                        pendingClearHistoryAction = null
+                    },
+                ) {
+                    Text(confirmLabel)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingClearHistoryAction = null }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
+private enum class ClearHistoryAction {
+    WATCH_ONLY,
+    SEARCH_ONLY,
+    ALL,
+}
+
+@Composable
+private fun HistoryHeaderBar(
+    totalCount: Int,
+    inProgressCount: Int,
+    selectedFilter: HistoryFilter,
+    hasWatchHistory: Boolean,
+    hasSearchHistory: Boolean,
+    onSelectFilter: (HistoryFilter) -> Unit,
+    onRequestClear: (ClearHistoryAction) -> Unit,
+) {
+    var clearMenuExpanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Watch history",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) {
+                    Text(
+                        text = totalCount.toString(),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
+                    )
+                }
+            }
+
+            if (hasWatchHistory || hasSearchHistory) {
+                Box {
+                    FilledTonalButton(
+                        onClick = { clearMenuExpanded = true },
+                        shape = CircleShape,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteOutline,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Clear history", style = MaterialTheme.typography.labelLarge)
+                    }
+                    DropdownMenu(
+                        expanded = clearMenuExpanded,
+                        onDismissRequest = { clearMenuExpanded = false },
+                    ) {
+                        DropdownMenuItem(
+                            text = { Text("Clear watch history") },
+                            leadingIcon = { Icon(Icons.Rounded.History, contentDescription = null) },
+                            enabled = hasWatchHistory,
+                            onClick = {
+                                clearMenuExpanded = false
+                                onRequestClear(ClearHistoryAction.WATCH_ONLY)
+                            },
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Clear search history") },
+                            leadingIcon = { Icon(Icons.Rounded.SearchOff, contentDescription = null) },
+                            enabled = hasSearchHistory,
+                            onClick = {
+                                clearMenuExpanded = false
+                                onRequestClear(ClearHistoryAction.SEARCH_ONLY)
+                            },
+                        )
+                        if (hasWatchHistory && hasSearchHistory) {
+                            HorizontalDivider()
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Clear all history",
+                                        color = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                    )
+                                },
+                                onClick = {
+                                    clearMenuExpanded = false
+                                    onRequestClear(ClearHistoryAction.ALL)
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            FilterChip(
+                selected = selectedFilter == HistoryFilter.ALL,
+                onClick = { onSelectFilter(HistoryFilter.ALL) },
+                label = { Text("All") },
+            )
+            FilterChip(
+                selected = selectedFilter == HistoryFilter.IN_PROGRESS,
+                onClick = { onSelectFilter(HistoryFilter.IN_PROGRESS) },
+                label = {
+                    Text(
+                        if (inProgressCount > 0) "In progress ($inProgressCount)" else "In progress",
+                    )
+                },
+            )
+        }
     }
 }
 

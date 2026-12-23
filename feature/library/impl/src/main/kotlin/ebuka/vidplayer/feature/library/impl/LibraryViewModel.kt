@@ -67,13 +67,20 @@ import kotlinx.serialization.json.Json
 import java.util.Collections
 import java.util.UUID
 
+enum class HistoryFilter(val label: String) {
+    ALL("All"),
+    IN_PROGRESS("In progress"),
+}
+
 data class LibraryUiState(
     val sources: List<MediaSource> = emptyList(),
     val activeSource: MediaSource? = null,
     val activeSourceId: String? = null,
     val isActiveSourceLocked: Boolean = false,
     val isInLockedContext: Boolean = false,
+    val hasSubfolders: Boolean = false,
     val viewMode: LibraryViewMode = LibraryViewMode.ALL,
+    val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val layoutMode: LibraryLayoutMode = LibraryLayoutMode.GRID,
     val currentFolderPath: String = "",
     val subfolders: List<FolderEntry> = emptyList(),
@@ -118,6 +125,7 @@ private data class LibraryLocalOverlay(
     val query: String = "",
     val currentFolderPath: String = "",
     val selectedPlaylistId: String? = null,
+    val historyFilter: HistoryFilter = HistoryFilter.ALL,
     val isSyncing: Boolean = false,
     val errorMessage: String? = null,
     val actionMessage: String? = null,
@@ -302,11 +310,17 @@ class LibraryViewModel(
                         } else {
                             list
                         }
+                        val filteredByStatus = when (secondary.overlay.historyFilter) {
+                            HistoryFilter.ALL -> scoped
+                            HistoryFilter.IN_PROGRESS -> scoped.filter {
+                                primary.progress[it.id]?.shouldResume() == true
+                            }
+                        }
                         val q = liveQuery.trim()
                         if (q.isEmpty()) {
-                            scoped
+                            filteredByStatus
                         } else {
-                            scoped.filter {
+                            filteredByStatus.filter {
                                 it.title.contains(q, ignoreCase = true) ||
                                     it.fileName.contains(q, ignoreCase = true) ||
                                     it.relativePath.contains(q, ignoreCase = true)
@@ -318,14 +332,14 @@ class LibraryViewModel(
                 }
         }
 
-        val allVisibleById = if (activeLocked) {
-            emptyMap()
+        val visibleAllSourceVideos = if (activeLocked) {
+            emptyList()
         } else {
-            visual.allSourceVideos
-                .asSequence()
-                .filter { it.sourceId !in lockedSourceIds }
-                .associateBy { it.id }
+            visual.allSourceVideos.filter { it.sourceId !in lockedSourceIds }
         }
+        val hasSubfolders = visibleAllSourceVideos.any { it.folderPath.isNotEmpty() }
+
+        val allVisibleById = visibleAllSourceVideos.associateBy { it.id }
 
         val visualRuntime = visual.runtime
         val activeHitsMap = if (visualRuntime.hits.isNotEmpty() && !activeLocked) {
@@ -398,7 +412,9 @@ class LibraryViewModel(
             activeSourceId = resolvedActiveId,
             isActiveSourceLocked = activeLocked,
             isInLockedContext = inLockedContext,
+            hasSubfolders = hasSubfolders,
             viewMode = prefs.libraryViewMode,
+            historyFilter = secondary.overlay.historyFilter,
             layoutMode = prefs.libraryLayoutMode,
             currentFolderPath = folderPath,
             subfolders = subfolders,
@@ -545,6 +561,10 @@ class LibraryViewModel(
             localOverlay.update { it.copy(currentFolderPath = "") }
         }
         viewModelScope.launch { preferencesRepository.setLibraryViewMode(mode) }
+    }
+
+    fun onSetHistoryFilter(filter: HistoryFilter) {
+        localOverlay.update { it.copy(historyFilter = filter) }
     }
 
     fun onSetLayoutMode(mode: LibraryLayoutMode) {
@@ -980,6 +1000,31 @@ class LibraryViewModel(
         viewModelScope.launch {
             preferencesRepository.clearSearchHistory()
             localOverlay.update { it.copy(actionMessage = "Search history cleared") }
+        }
+    }
+
+    fun onClearWatchHistory() {
+        viewModelScope.launch {
+            libraryRepository.clearWatchHistory()
+            localOverlay.update {
+                it.copy(
+                    historyFilter = HistoryFilter.ALL,
+                    actionMessage = "Watch history cleared",
+                )
+            }
+        }
+    }
+
+    fun onClearAllHistory() {
+        viewModelScope.launch {
+            libraryRepository.clearWatchHistory()
+            preferencesRepository.clearSearchHistory()
+            localOverlay.update {
+                it.copy(
+                    historyFilter = HistoryFilter.ALL,
+                    actionMessage = "Watch and search history cleared",
+                )
+            }
         }
     }
 
