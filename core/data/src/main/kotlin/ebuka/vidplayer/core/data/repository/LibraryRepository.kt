@@ -266,6 +266,12 @@ class LibraryRepository(
         notifyWidgetsChanged()
     }
 
+    suspend fun clearWatchHistory() = withContext(Dispatchers.IO) {
+        progressDao.deleteAll()
+        videoDao.clearAllLastViewed()
+        notifyWidgetsChanged()
+    }
+
     suspend fun handoffVideoToVidsServer(video: VideoItem, positionMs: Long): Result<String> =
         withContext(Dispatchers.IO) {
             val sources = sourceDao.getAll().map { it.toDomain() }

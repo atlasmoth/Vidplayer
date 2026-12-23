@@ -101,6 +101,9 @@ interface VideoDao {
     @Query("UPDATE videos SET lastViewedAtMs = :viewedAtMs WHERE id = :id")
     suspend fun updateLastViewed(id: String, viewedAtMs: Long)
 
+    @Query("UPDATE videos SET lastViewedAtMs = 0 WHERE lastViewedAtMs > 0")
+    suspend fun clearAllLastViewed()
+
     @Query("UPDATE videos SET isFavorite = :isFavorite WHERE id = :id")
     suspend fun updateFavorite(id: String, isFavorite: Boolean)
 
@@ -139,6 +142,9 @@ interface PlaybackProgressDao {
 
     @Query("DELETE FROM playback_progress WHERE videoId = :videoId")
     suspend fun delete(videoId: String)
+
+    @Query("DELETE FROM playback_progress")
+    suspend fun deleteAll()
 }
 
 @Dao
