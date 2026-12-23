@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -174,6 +175,30 @@ fun MediaInfoSheet(
                         Spacer(Modifier.width(8.dp))
                         Text("Find visually similar videos")
                     }
+                }
+                Spacer(Modifier.height(8.dp))
+                FilledTonalButton(
+                    onClick = {
+                        val windowIntent = Intent("ebuka.vidplayer.app.ACTION_OPEN_IN_NEW_WINDOW").apply {
+                            setPackage(context.packageName)
+                            putExtra("video_id", video.id)
+                            putExtra("video_uri", video.uri)
+                            putExtra("video_title", video.title)
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                                    Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT,
+                            )
+                        }
+                        onDismiss()
+                        runCatching { context.startActivity(windowIntent) }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Open in new window")
                 }
             }
 
