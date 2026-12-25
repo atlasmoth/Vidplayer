@@ -9,4 +9,5 @@ data class PlayerKey(
     val sourceId: String? = null,
     val externalUri: String? = null,
     val startPositionMs: Long? = null,
+    val isStandaloneWindow: Boolean = false,
 ) : NavKey

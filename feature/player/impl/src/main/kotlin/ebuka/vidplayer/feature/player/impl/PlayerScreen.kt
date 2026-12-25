@@ -186,7 +186,21 @@ fun PlayerScreen(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
     val lifecycleOwner = LocalLifecycleOwner.current
-    val isInPip by viewModel.pipController.isInPipMode.collectAsStateWithLifecycle()
+    val sharedIsInPip by viewModel.pipController.isInPipMode.collectAsStateWithLifecycle()
+    var localIsInPip by remember { mutableStateOf(activity?.isInPictureInPictureMode == true) }
+    DisposableEffect(activity, key.isStandaloneWindow) {
+        val componentActivity = activity as? androidx.activity.ComponentActivity
+        if (key.isStandaloneWindow && componentActivity != null) {
+            val listener = androidx.core.util.Consumer<androidx.core.app.PictureInPictureModeChangedInfo> { info ->
+                localIsInPip = info.isInPictureInPictureMode
+            }
+            componentActivity.addOnPictureInPictureModeChangedListener(listener)
+            onDispose { componentActivity.removeOnPictureInPictureModeChangedListener(listener) }
+        } else {
+            onDispose {}
+        }
+    }
+    val isInPip = if (key.isStandaloneWindow) localIsInPip else sharedIsInPip
 
     val queueListState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
@@ -343,9 +357,10 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(activity, isFullscreen, isInPip) {
+    DisposableEffect(activity, isFullscreen, isInPip, key.isStandaloneWindow) {
         val window = activity?.window
-        if (window != null && !isClosing && !isInPip) {
+        val inMultiWindow = activity?.isInMultiWindowMode == true
+        if (window != null && !isClosing && !isInPip && !inMultiWindow) {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -362,7 +377,7 @@ fun PlayerScreen(
             }
         }
         onDispose {
-            if (!isClosing && !isInPip) {
+            if (!isClosing && !isInPip && !inMultiWindow) {
                 restoreWindowChrome()
             }
         }
@@ -465,29 +480,50 @@ fun PlayerScreen(
         state.videoWidth,
         state.videoHeight,
         state.seekStepSeconds,
+        key.isStandaloneWindow,
     ) {
-        viewModel.pipController.updatePlayback(
-            activity = activity,
-            isPlayerActive = state.activeVideo != null && !isClosing,
-            isPlaying = state.isPlaying,
-            isCasting = state.isCasting,
-            isClosing = isClosing,
-            videoWidth = state.videoWidth,
-            videoHeight = state.videoHeight,
-            seekStepSeconds = state.seekStepSeconds,
-            title = state.activeVideo?.title,
-        )
+        if (!key.isStandaloneWindow) {
+            viewModel.pipController.updatePlayback(
+                activity = activity,
+                isPlayerActive = state.activeVideo != null && !isClosing,
+                isPlaying = state.isPlaying,
+                isCasting = state.isCasting,
+                isClosing = isClosing,
+                videoWidth = state.videoWidth,
+                videoHeight = state.videoHeight,
+                seekStepSeconds = state.seekStepSeconds,
+                title = state.activeVideo?.title,
+            )
+        }
     }
 
-    DisposableEffect(activity) {
+    DisposableEffect(activity, key.isStandaloneWindow) {
         onDispose {
-            viewModel.pipController.reset(activity)
+            if (!key.isStandaloneWindow) {
+                viewModel.pipController.reset(activity)
+            }
         }
     }
 
     val enterPip: () -> Unit = {
         if (activity != null) {
-            viewModel.pipController.enterPip(activity)
+            if (key.isStandaloneWindow) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    val ratio = if (state.videoWidth > 0 && state.videoHeight > 0) {
+                        val raw = state.videoWidth.toFloat() / state.videoHeight.toFloat()
+                        if (raw in 0.42f..2.39f) Rational(state.videoWidth, state.videoHeight) else Rational(16, 9)
+                    } else {
+                        Rational(16, 9)
+                    }
+                    runCatching {
+                        activity.enterPictureInPictureMode(
+                            PictureInPictureParams.Builder().setAspectRatio(ratio).build(),
+                        )
+                    }
+                }
+            } else {
+                viewModel.pipController.enterPip(activity)
+            }
         }
     }
 
@@ -1049,17 +1085,19 @@ private fun VideoStage(
                     modifier = Modifier
                         .fillMaxSize()
                         .onGloballyPositioned { coords ->
-                            val b = coords.boundsInWindow()
-                            if (b.width > 1f && b.height > 1f) {
-                                viewModel.pipController.updateSourceRect(
-                                    stageActivity,
-                                    Rect(
-                                        b.left.roundToInt(),
-                                        b.top.roundToInt(),
-                                        b.right.roundToInt(),
-                                        b.bottom.roundToInt(),
-                                    ),
-                                )
+                            if (!viewModel.isStandaloneWindow) {
+                                val b = coords.boundsInWindow()
+                                if (b.width > 1f && b.height > 1f) {
+                                    viewModel.pipController.updateSourceRect(
+                                        stageActivity,
+                                        Rect(
+                                            b.left.roundToInt(),
+                                            b.top.roundToInt(),
+                                            b.right.roundToInt(),
+                                            b.bottom.roundToInt(),
+                                        ),
+                                    )
+                                }
                             }
                         }
                         .graphicsLayer {

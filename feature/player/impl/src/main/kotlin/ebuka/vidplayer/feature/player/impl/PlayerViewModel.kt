@@ -291,6 +291,8 @@ class PlayerViewModel(
     private val failedThumbAttempts = Collections.synchronizedMap(HashMap<String, Pair<Int, Long>>())
 
     private var loadedKey: PlayerKey? = null
+    val isStandaloneWindow: Boolean
+        get() = loadedKey?.isStandaloneWindow == true
     private var lastSavedSecond: Long = -1L
     private var positionTicker: Job? = null
     private var chapterJob: Job? = null
@@ -671,6 +673,13 @@ class PlayerViewModel(
     fun load(key: PlayerKey) {
         if (loadedKey == key && snapshot.value.activeVideo != null) return
         loadedKey = key
+        if (key.isStandaloneWindow) {
+            val attrs = androidx.media3.common.AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build()
+            _player.setAudioAttributes(attrs, false)
+        }
         viewModelScope.launch {
             persistCurrentProgress()
             snapshot.update { it.copy(isLoading = true, errorMessage = null, resumedFromMs = 0L) }
@@ -734,7 +743,12 @@ class PlayerViewModel(
             aiDubController.stop { ducked -> mainHandler.post { applyDubDucking(ducked) } }
             previewController.stopPreview()
             snapshot.update { it.copy(queueOpen = false, resumedFromMs = 0L, errorMessage = null) }
-            loadedKey = PlayerKey(videoId = video.id, sourceId = video.sourceId, startPositionMs = startPositionMs)
+            loadedKey = PlayerKey(
+                videoId = video.id,
+                sourceId = video.sourceId,
+                startPositionMs = startPositionMs,
+                isStandaloneWindow = isStandaloneWindow,
+            )
             openVideoInternal(video, overrideStartMs = startPositionMs)
         }
     }
@@ -799,7 +813,7 @@ class PlayerViewModel(
         } else null
         activeVideoIdFlow.value = video.id
 
-        val reclaimed = miniPlayerCoordinator.claimPlayerForVideo(video.id)
+        val reclaimed = if (isStandaloneWindow) null else miniPlayerCoordinator.claimPlayerForVideo(video.id)
         if (reclaimed != null) {
             _player.removeListener(playerListener)
             _player.release()
@@ -2198,6 +2212,7 @@ class PlayerViewModel(
     private fun observeLiveNotificationCommands() {
         viewModelScope.launch {
             liveNotificationManager.commands.collect { command ->
+                if (isStandaloneWindow) return@collect
                 val stepMs = uiState.value.seekStepSeconds * 1_000L
                 when (command) {
                     LivePlaybackCommand.TOGGLE_PLAY_PAUSE -> togglePlayPause()
@@ -2213,6 +2228,7 @@ class PlayerViewModel(
     private fun observePipCommands() {
         viewModelScope.launch {
             pipController.commands.collect { command ->
+                if (isStandaloneWindow) return@collect
                 val stepMs = uiState.value.seekStepSeconds * 1_000L
                 when (command) {
                     PipCommand.TOGGLE_PLAY_PAUSE -> togglePlayPause()
@@ -2224,6 +2240,7 @@ class PlayerViewModel(
     }
 
     private fun pushLiveNotification(force: Boolean = false) {
+        if (isStandaloneWindow) return
         val video = snapshot.value.activeVideo ?: return
         liveNotificationManager.update(
             videoId = video.id,
