@@ -182,6 +182,7 @@ fun MediaInfoSheet(
                         val windowIntent = Intent("ebuka.vidplayer.app.ACTION_OPEN_IN_NEW_WINDOW").apply {
                             setPackage(context.packageName)
                             putExtra("video_id", video.id)
+                            putExtra("source_id", video.sourceId)
                             putExtra("video_uri", video.uri)
                             putExtra("video_title", video.title)
                             addFlags(
