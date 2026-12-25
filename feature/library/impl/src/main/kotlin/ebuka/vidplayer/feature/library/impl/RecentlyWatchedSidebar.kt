@@ -82,6 +82,9 @@ import ebuka.vidplayer.core.designsystem.components.ExpressiveScrollToTopFab
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.navigation.VidplayerTransitionKeys
+import ebuka.vidplayer.core.navigation.VidplayerTransitionOrigins
+import ebuka.vidplayer.core.navigation.vidplayerSharedBounds
 import ebuka.vidplayer.core.player.PreviewState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -495,11 +498,16 @@ private fun RecentQueueRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val sidebarThumbShape = RoundedCornerShape(12.dp)
             Box(
                 modifier = Modifier
                     .width(if (showLiveVideo) 118.dp else 98.dp)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(12.dp))
+                    .vidplayerSharedBounds(
+                        key = VidplayerTransitionKeys.videoStage(video.id, VidplayerTransitionOrigins.SIDEBAR),
+                        clipShape = sidebarThumbShape,
+                    )
+                    .clip(sidebarThumbShape)
                     .background(gradient),
             ) {
                 val thumbModel = remember(video.thumbnailPath) {

@@ -146,6 +146,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.ui.compose.ContentFrame
+import coil3.compose.AsyncImage
 import ebuka.vidplayer.core.designsystem.adaptive.rememberAdaptiveMetrics
 import ebuka.vidplayer.core.designsystem.components.ExpressiveHudPill
 import ebuka.vidplayer.core.designsystem.components.ExpressiveStatusCard
@@ -157,11 +158,15 @@ import ebuka.vidplayer.core.model.PlayerDisplayMode
 import ebuka.vidplayer.core.model.ResizeMode
 import ebuka.vidplayer.core.model.SleepTimerMode
 import ebuka.vidplayer.core.model.VideoFormats
+import ebuka.vidplayer.core.navigation.VidplayerTransitionKeys
+import ebuka.vidplayer.core.navigation.isVidplayerSharedTransitionActive
+import ebuka.vidplayer.core.navigation.vidplayerSharedBounds
 import ebuka.vidplayer.core.player.FilmstripFrame
 import ebuka.vidplayer.feature.player.api.PlayerKey
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import java.io.File
 import java.util.Locale
 import android.graphics.Rect
 import androidx.compose.ui.layout.boundsInWindow
@@ -584,13 +589,24 @@ fun PlayerScreen(
                 }
             },
     ) {
+        val sharedTransitionActive = isVidplayerSharedTransitionActive()
+        val stageTransitionKey = remember(key.videoId, key.transitionOrigin, key.isStandaloneWindow, isInPip) {
+            val origin = key.transitionOrigin
+            if (!key.isStandaloneWindow && !isInPip && !origin.isNullOrBlank() && key.videoId.isNotBlank()) {
+                VidplayerTransitionKeys.videoStage(key.videoId, origin)
+            } else {
+                null
+            }
+        }
         VideoStage(
             state = state,
             viewModel = viewModel,
+            previewThumbnailPath = key.previewThumbnailPath,
+            sharedTransitionActive = sharedTransitionActive,
             contentScale = contentScale,
-            controlsVisible = controlsVisible && !isInPip && !isClosing,
+            controlsVisible = controlsVisible && !isInPip && !isClosing && !sharedTransitionActive,
             isClosing = isClosing,
-            hudState = if (isInPip || isClosing) GestureHudState.None else hudState,
+            hudState = if (isInPip || isClosing || sharedTransitionActive) GestureHudState.None else hudState,
             isSliderScrubbing = isSliderScrubbing,
             sliderPositionMs = sliderPositionMs,
             speedMenuExpanded = speedMenuExpanded,
@@ -662,7 +678,12 @@ fun PlayerScreen(
             onOpenCast = { castSheetOpen = true },
             isInPip = isInPip,
             isTabletopMode = metrics.isTabletopMode,
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier
+                .fillMaxSize()
+                .vidplayerSharedBounds(
+                    key = stageTransitionKey,
+                    clipShape = RoundedCornerShape(0.dp),
+                ),
         )
 
         if (useDockedSidebar && !isInPip) {
@@ -867,6 +888,8 @@ fun PlayerScreen(
 private fun VideoStage(
     state: PlayerUiState,
     viewModel: PlayerViewModel,
+    previewThumbnailPath: String?,
+    sharedTransitionActive: Boolean,
     contentScale: ContentScale,
     controlsVisible: Boolean,
     isClosing: Boolean,
@@ -980,8 +1003,22 @@ private fun VideoStage(
 
         val secondaryPlayer = viewModel.secondaryPlayer
         val dualVideo = state.dualVideo
+        val posterPath = state.activeVideo?.thumbnailPath ?: previewThumbnailPath
+        val posterModel = remember(posterPath) {
+            val p = posterPath ?: return@remember null
+            if (p.startsWith("http://") || p.startsWith("https://")) p else File(p)
+        }
 
-        if (!isClosing) {
+        if (posterModel != null && (sharedTransitionActive || state.isBuffering || state.videoWidth <= 0 || isClosing)) {
+            AsyncImage(
+                model = posterModel,
+                contentDescription = state.activeVideo?.title,
+                contentScale = if (sharedTransitionActive) ContentScale.Crop else contentScale,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (!isClosing && !sharedTransitionActive) {
             if (isTabletopMode && !isInPip && dualVideo == null) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Box(

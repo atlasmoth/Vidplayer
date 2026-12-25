@@ -61,6 +61,9 @@ import coil3.compose.AsyncImage
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VisualSearchHit
+import ebuka.vidplayer.core.navigation.VidplayerTransitionKeys
+import ebuka.vidplayer.core.navigation.VidplayerTransitionOrigins
+import ebuka.vidplayer.core.navigation.vidplayerSharedBounds
 import ebuka.vidplayer.core.player.PreviewState
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -179,7 +182,11 @@ fun VideoGridCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f),
+                .aspectRatio(16f / 9f)
+                .vidplayerSharedBounds(
+                    key = VidplayerTransitionKeys.videoStage(video.id, VidplayerTransitionOrigins.GRID),
+                    clipShape = posterShape,
+                ),
             shape = posterShape,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
             border = if (isPreviewing) BorderStroke(2.dp, previewRingColor) else null,
@@ -587,11 +594,16 @@ fun VideoListRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            val listThumbShape = RoundedCornerShape(if (detailed) 14.dp else 12.dp)
             Box(
                 modifier = Modifier
                     .width(thumbWidth)
                     .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(if (detailed) 14.dp else 12.dp))
+                    .vidplayerSharedBounds(
+                        key = VidplayerTransitionKeys.videoStage(video.id, VidplayerTransitionOrigins.LIST),
+                        clipShape = listThumbShape,
+                    )
+                    .clip(listThumbShape)
                     .background(posterGradient),
             ) {
                 val thumbModel = remember(video.thumbnailPath) {

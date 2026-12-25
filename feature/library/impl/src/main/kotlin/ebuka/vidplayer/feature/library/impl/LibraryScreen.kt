@@ -192,6 +192,9 @@ import ebuka.vidplayer.core.model.SortField
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VisualModelStatus
+import ebuka.vidplayer.core.navigation.VidplayerTransitionKeys
+import ebuka.vidplayer.core.navigation.VidplayerTransitionOrigins
+import ebuka.vidplayer.core.navigation.vidplayerSharedBounds
 import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
 import java.io.File
@@ -200,7 +203,7 @@ import java.io.File
 @Composable
 fun LibraryScreen(
     initialFolderId: String?,
-    onOpenVideo: (video: VideoItem, startPositionMs: Long?) -> Unit,
+    onOpenVideo: (video: VideoItem, startPositionMs: Long?, transitionOrigin: String?) -> Unit,
     onOpenSources: () -> Unit,
     viewModel: LibraryViewModel = koinViewModel(),
 ) {
@@ -897,7 +900,7 @@ fun LibraryScreen(
                                             onOpen = {
                                                 viewModel.stopPreview()
                                                 val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
-                                                onOpenVideo(video, jumpMs)
+                                                onOpenVideo(video, jumpMs, VidplayerTransitionOrigins.GRID)
                                             },
                                             onInspect = { viewModel.onInspectVideo(video) },
                                             onToggleFavorite = { viewModel.onToggleFavorite(video) },
@@ -1052,7 +1055,7 @@ fun LibraryScreen(
                                             onOpen = {
                                                 viewModel.stopPreview()
                                                 val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
-                                                onOpenVideo(video, jumpMs)
+                                                onOpenVideo(video, jumpMs, VidplayerTransitionOrigins.LIST)
                                             },
                                             onInspect = { viewModel.onInspectVideo(video) },
                                             onToggleFavorite = { viewModel.onToggleFavorite(video) },
@@ -1116,7 +1119,7 @@ fun LibraryScreen(
             previewPlayer = viewModel.previewPlayer,
             sidebarWidth = metrics.queueSidebarWidth,
             isCompactScreen = metrics.formFactor == FormFactor.COMPACT,
-            onSelectVideo = { video -> onOpenVideo(video, null) },
+            onSelectVideo = { video -> onOpenVideo(video, null, VidplayerTransitionOrigins.SIDEBAR) },
             onInspectVideo = viewModel::onInspectVideo,
             onEnsureThumbnail = viewModel::ensureThumbnail,
             onStartPreview = viewModel::startPreview,
@@ -1183,7 +1186,7 @@ fun LibraryScreen(
             onDeleteSelected = viewModel::onDeleteSelectedDuplicates,
             onPlayVideo = { video ->
                 showDuplicatesSheet = false
-                onOpenVideo(video, null)
+                onOpenVideo(video, null, null)
             },
             onEnsureThumbnail = viewModel::ensureThumbnail,
             onDismiss = { showDuplicatesSheet = false },
@@ -1778,13 +1781,18 @@ private fun ContinueWatchingShelf(
                     prog.durationMs - prog.positionMs
                 } else 0L
 
+                val cwShape = RoundedCornerShape(24.dp)
                 Surface(
                     onClick = { onOpenVideo(video) },
-                    shape = RoundedCornerShape(24.dp),
+                    shape = cwShape,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
                     modifier = Modifier
                         .width(304.dp)
-                        .aspectRatio(16f / 9.2f),
+                        .aspectRatio(16f / 9.2f)
+                        .vidplayerSharedBounds(
+                            key = VidplayerTransitionKeys.videoStage(video.id, VidplayerTransitionOrigins.CONTINUE),
+                            clipShape = cwShape,
+                        ),
                 ) {
                     Box(modifier = Modifier.fillMaxSize()) {
                         val thumbModel = remember(video.thumbnailPath) {
