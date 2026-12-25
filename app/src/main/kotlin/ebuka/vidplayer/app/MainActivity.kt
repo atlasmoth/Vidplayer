@@ -30,6 +30,7 @@ import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDe
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
+import ebuka.vidplayer.core.data.network.VidplayerLinkBridge
 import ebuka.vidplayer.core.designsystem.theme.VidplayerTheme
 import ebuka.vidplayer.core.model.PlayerPreferences
 import ebuka.vidplayer.core.navigation.Navigator
@@ -55,6 +56,7 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
     private val miniPlayerCoordinator: MiniPlayerCoordinator by inject()
     private val pipController: PipController by inject()
     private val visualIndexCoordinator: VisualIndexCoordinator by inject()
+    private val vidplayerLinkBridge: VidplayerLinkBridge by inject()
 
     private val notificationPermissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -119,6 +121,24 @@ class MainActivity : FragmentActivity(), AndroidScopeComponent, KoinComponent {
                     )
 
                     val isOnPlayerScreen = navigator.backStack.lastOrNull() is PlayerKey
+                    androidx.compose.runtime.LaunchedEffect(Unit) {
+                        vidplayerLinkBridge.incomingHandoffs.collect { req ->
+                            val key = when {
+                                !req.videoId.isNullOrBlank() -> PlayerKey(
+                                    videoId = req.videoId!!,
+                                    startPositionMs = req.positionMs.takeIf { it > 0L },
+                                )
+                                !req.streamUrl.isNullOrBlank() -> PlayerKey(
+                                    externalUri = req.streamUrl,
+                                    startPositionMs = req.positionMs.takeIf { it > 0L },
+                                )
+                                else -> null
+                            }
+                            if (key != null) {
+                                navigator.goTo(key)
+                            }
+                        }
+                    }
                     androidx.compose.runtime.LaunchedEffect(isOnPlayerScreen) {
                         if (!isOnPlayerScreen) {
                             pipController.reset(this@MainActivity)
