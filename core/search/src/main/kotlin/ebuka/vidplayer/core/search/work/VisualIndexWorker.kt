@@ -92,7 +92,9 @@ class VisualIndexWorker(
                 vectorIndexStore.clear()
             }
 
-            val allVideos = videoDao.getAll().map { it.toDomain() }
+            val allVideos = videoDao.getAll()
+                .map { it.toDomain() }
+                .filter { !it.uri.startsWith("http://") && !it.uri.startsWith("https://") }
             if (allVideos.isEmpty()) {
                 coordinator.markWorkerFinished()
                 return Result.success()

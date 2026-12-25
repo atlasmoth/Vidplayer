@@ -20,6 +20,9 @@ import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.network.SmbWebDavScanner
 import ebuka.vidplayer.core.data.network.VidsApiClient
 import ebuka.vidplayer.core.data.network.VidsProgressEntry
+import ebuka.vidplayer.core.data.network.VidplayerLinkClient
+import ebuka.vidplayer.core.model.LinkProgressEntryDto
+import ebuka.vidplayer.core.model.VidplayerLinkPeer
 import ebuka.vidplayer.core.data.saf.SafVideoScanner
 import ebuka.vidplayer.core.data.saf.SourceUnavailableException
 import ebuka.vidplayer.core.data.thumbnails.ThumbnailGenerator
@@ -68,6 +71,7 @@ class LibraryRepository(
     private val safScanner: SafVideoScanner,
     private val filesystemScanner: FilesystemVideoScanner,
     private val vidsApiClient: VidsApiClient,
+    private val vidplayerLinkClient: VidplayerLinkClient,
     private val smbWebDavScanner: SmbWebDavScanner,
     private val thumbnailGenerator: ThumbnailGenerator,
     private val workScheduler: WorkScheduler,
@@ -552,8 +556,35 @@ class LibraryRepository(
         }
     }
 
+    suspend fun pairVidplayerLinkDevice(
+        rawUrl: String,
+        pin: String,
+    ): Result<Pair<MediaSource, VidplayerLinkPeer>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val peer = vidplayerLinkClient.pair(rawUrl, pin).getOrThrow()
+            val source = MediaSource(
+                id = peer.id,
+                name = peer.name,
+                uri = peer.baseUrl,
+                type = MediaSourceType.VIDS_SERVER,
+                includeSubfolders = true,
+                isAvailable = true,
+                videoCount = 0,
+                lastSyncedAtMs = System.currentTimeMillis(),
+            )
+            sourceDao.upsert(source.toEntity())
+            preferencesRepository.setActiveSourceId(source.id)
+            syncSource(source.id).getOrThrow()
+            val refreshed = sourceDao.getById(source.id)?.toDomain() ?: source
+            refreshed to peer
+        }
+    }
+
     suspend fun removeSource(sourceId: String) = withContext(Dispatchers.IO) {
         val existing = sourceDao.getById(sourceId)?.toDomain()
+        if (existing?.type == MediaSourceType.VIDS_SERVER) {
+            vidplayerLinkClient.removePeer(sourceId)
+        }
         if (existing != null && (existing.type == MediaSourceType.LOCAL_FOLDER || existing.type == MediaSourceType.EXTERNAL_STORAGE)) {
             try {
                 context.contentResolver.releasePersistableUriPermission(
@@ -579,7 +610,16 @@ class LibraryRepository(
             val scanned = when (source.type) {
                 MediaSourceType.LOCAL_FOLDER, MediaSourceType.EXTERNAL_STORAGE -> safScanner.scan(source)
                 MediaSourceType.FILESYSTEM_FOLDER -> filesystemScanner.scan(source)
-                MediaSourceType.VIDS_SERVER -> vidsApiClient.fetchAllVideos(source)
+                MediaSourceType.VIDS_SERVER -> {
+                    val peer = vidplayerLinkClient.peerForSource(source.id)
+                    if (peer != null) {
+                        val remoteVids = vidplayerLinkClient.fetchVideos(peer)
+                        syncLinkPeerProgress(source.id, peer)
+                        remoteVids
+                    } else {
+                        vidsApiClient.fetchAllVideos(source)
+                    }
+                }
                 MediaSourceType.SMB_SHARE -> smbWebDavScanner.scanSmb(source, creds)
                 MediaSourceType.WEBDAV_SERVER -> smbWebDavScanner.scanWebDav(source, creds)
             }
@@ -646,6 +686,38 @@ class LibraryRepository(
     suspend fun syncAllSources() {
         for (source in sourceDao.getAll()) {
             syncSource(source.id)
+        }
+    }
+
+    private suspend fun syncLinkPeerProgress(sourceId: String, peer: VidplayerLinkPeer) {
+        val prefix = "${sourceId}_"
+        val localAll = progressDao.getAll().associateBy { it.videoId }
+        val outgoing = localAll.values
+            .filter { it.videoId.startsWith(prefix) }
+            .map {
+                LinkProgressEntryDto(
+                    videoId = it.videoId.removePrefix(prefix),
+                    positionMs = it.positionMs,
+                    durationMs = it.durationMs,
+                    updatedAtMs = it.updatedAtMs,
+                )
+            }
+        val merged = vidplayerLinkClient.syncProgress(peer, outgoing)
+        val toUpsert = ArrayList<PlaybackProgressEntity>()
+        for (item in merged) {
+            val localId = "$prefix${item.videoId}"
+            val cur = localAll[localId]
+            if (cur == null || item.updatedAtMs > cur.updatedAtMs) {
+                toUpsert += PlaybackProgressEntity(
+                    videoId = localId,
+                    positionMs = item.positionMs,
+                    durationMs = item.durationMs.coerceAtLeast(0L),
+                    updatedAtMs = item.updatedAtMs,
+                )
+            }
+        }
+        if (toUpsert.isNotEmpty()) {
+            progressDao.upsertAll(toUpsert)
         }
     }
 

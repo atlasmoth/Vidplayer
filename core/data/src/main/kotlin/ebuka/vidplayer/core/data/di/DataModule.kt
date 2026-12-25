@@ -7,6 +7,9 @@ import ebuka.vidplayer.core.data.local.db.VidplayerDatabase
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.network.SmbWebDavScanner
 import ebuka.vidplayer.core.data.network.VidsApiClient
+import ebuka.vidplayer.core.data.network.VidplayerLinkBridge
+import ebuka.vidplayer.core.data.network.VidplayerLinkClient
+import ebuka.vidplayer.core.data.network.VidplayerLinkHostServer
 import ebuka.vidplayer.core.data.network.WifiTransferServer
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.saf.SafVideoScanner
@@ -80,6 +83,9 @@ val dataModule = module {
     single { SafVideoScanner(androidContext()) }
     single { FilesystemVideoScanner(androidContext()) }
     single { VidsApiClient(get()) }
+    single { VidplayerLinkBridge() }
+    single { VidplayerLinkClient(androidContext(), get(), get()) }
+    single { VidplayerLinkHostServer(androidContext(), get(), get(), get(), get(), get(), get()) }
     single { SmbWebDavScanner(get()) }
     single { WifiTransferServer(androidContext(), get()) }
     single { BiometricVaultManager() }
@@ -100,6 +106,7 @@ val dataModule = module {
             safScanner = get(),
             filesystemScanner = get(),
             vidsApiClient = get(),
+            vidplayerLinkClient = get(),
             smbWebDavScanner = get(),
             thumbnailGenerator = get(),
             workScheduler = get(),
