@@ -26,6 +26,9 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
+import ebuka.vidplayer.core.data.network.VidplayerLinkBridge
+import ebuka.vidplayer.core.data.network.VidplayerLinkClient
+import ebuka.vidplayer.core.data.network.VidplayerLinkHostServer
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.model.AbLoopState
 import ebuka.vidplayer.core.model.AudioTrackOption
@@ -35,6 +38,9 @@ import ebuka.vidplayer.core.model.ClipExportState
 import ebuka.vidplayer.core.model.EqualizerBandState
 import ebuka.vidplayer.core.model.EqualizerPreset
 import ebuka.vidplayer.core.model.FolderPlaybackProfile
+import ebuka.vidplayer.core.model.LinkHandoffRequestDto
+import ebuka.vidplayer.core.model.LinkRemoteCommandDto
+import ebuka.vidplayer.core.model.LinkRemotePlaybackStateDto
 import ebuka.vidplayer.core.model.PictureFilterConfig
 import ebuka.vidplayer.core.model.PlaybackProgress
 import ebuka.vidplayer.core.model.PlayerDisplayMode
@@ -254,6 +260,9 @@ class PlayerViewModel(
     private val speechModelManager: SpeechModelManager,
     private val offlineSubtitleGenerator: OfflineSubtitleGenerator,
     private val aiDubController: AiDubController,
+    private val vidplayerLinkBridge: VidplayerLinkBridge,
+    private val vidplayerLinkClient: VidplayerLinkClient,
+    private val vidplayerLinkHostServer: VidplayerLinkHostServer,
 ) : ViewModel() {
 
     private var _player: ExoPlayer = mediaFactory.createMainPlayer(
@@ -662,6 +671,54 @@ class PlayerViewModel(
         }
     }
 
+    private val remoteController = object : VidplayerLinkBridge.RemotePlayerController {
+        override fun getRemotePlaybackState(): LinkRemotePlaybackStateDto {
+            val snap = snapshot.value
+            val active = snap.activeVideo ?: return LinkRemotePlaybackStateDto(isActive = false)
+            return LinkRemotePlaybackStateDto(
+                isActive = true,
+                videoId = active.id,
+                title = active.title,
+                isPlaying = snap.isPlaying,
+                positionMs = snap.positionMs,
+                durationMs = snap.durationMs.coerceAtLeast(active.durationMs),
+                volume = if (uiState.value.muted) 0.0 else 1.0,
+                muted = uiState.value.muted,
+                playbackSpeed = uiState.value.playbackSpeed.toDouble(),
+            )
+        }
+
+        override fun handleRemoteCommand(command: LinkRemoteCommandDto): LinkRemotePlaybackStateDto {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    when (command.action.lowercase()) {
+                        "play" -> if (!player.isPlaying) togglePlayPause()
+                        "pause" -> if (player.isPlaying) togglePlayPause()
+                        "toggle" -> togglePlayPause()
+                        "seek_by" -> seekBy((command.value ?: 5_000.0).toLong())
+                        "seek_to" -> seekTo((command.value ?: 0.0).toLong().coerceAtLeast(0L), exact = true)
+                        "next" -> playNext()
+                        "previous" -> playPrevious()
+                        "toggle_mute" -> toggleMute()
+                        "volume" -> {
+                            val v = (command.value ?: 1.0).toFloat().coerceIn(0f, 1f)
+                            setMuted(v <= 0.01f)
+                        }
+                        "speed" -> {
+                            val s = (command.value ?: 1.0).toFloat().coerceIn(0.25f, 3f)
+                            setPlaybackSpeed(s)
+                        }
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }
+            runCatching { latch.await(1_500L, java.util.concurrent.TimeUnit.MILLISECONDS) }
+            return getRemotePlaybackState()
+        }
+    }
+
     init {
         player.addListener(playerListener)
         applyStoredPreferences()
@@ -673,6 +730,9 @@ class PlayerViewModel(
     fun load(key: PlayerKey) {
         if (loadedKey == key && snapshot.value.activeVideo != null) return
         loadedKey = key
+        if (!key.isStandaloneWindow) {
+            vidplayerLinkBridge.registerActivePlayer(remoteController)
+        }
         if (key.isStandaloneWindow) {
             val attrs = androidx.media3.common.AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
@@ -1233,13 +1293,48 @@ class PlayerViewModel(
         val video = snapshot.value.activeVideo ?: return
         val posMs = player.currentPosition.coerceAtLeast(0L)
         viewModelScope.launch {
+            val linkPeer = vidplayerLinkClient.peerForSource(video.sourceId)
+                ?: vidplayerLinkClient.pairedPeers.value.firstOrNull()
+            if (linkPeer != null) {
+                val isPeerNative = video.sourceId == linkPeer.id
+                val targetVideoId = if (isPeerNative) {
+                    vidplayerLinkClient.remoteVideoId(video.id, linkPeer.id)
+                } else {
+                    null
+                }
+                var streamUrl: String? = null
+                if (!isPeerNative) {
+                    if (!vidplayerLinkHostServer.state.value.isRunning) {
+                        if (!vidplayerLinkBridge.requestHostRunning(true)) {
+                            vidplayerLinkHostServer.start()
+                        }
+                        delay(300L)
+                    }
+                    streamUrl = vidplayerLinkHostServer.streamUrlForLocalVideo(video.id)
+                        ?: video.uri.takeIf { it.startsWith("http://") || it.startsWith("https://") }
+                }
+                val ok = vidplayerLinkClient.sendHandoff(
+                    linkPeer,
+                    LinkHandoffRequestDto(
+                        videoId = targetVideoId,
+                        title = video.title,
+                        positionMs = posMs,
+                        streamUrl = streamUrl,
+                    ),
+                )
+                if (ok) {
+                    if (player.isPlaying) player.pause()
+                    showTransientBanner("Sent to ${linkPeer.name} at ${VideoFormats.formatDurationMs(posMs)}")
+                    return@launch
+                }
+            }
             libraryRepository.handoffVideoToVidsServer(video, posMs).fold(
                 onSuccess = { serverName ->
                     if (player.isPlaying) player.pause()
                     showTransientBanner("Handed off to $serverName at ${VideoFormats.formatDurationMs(posMs)}")
                 },
                 onFailure = { err ->
-                    showTransientBanner(err.message ?: "Could not hand off to Vids server")
+                    showTransientBanner(err.message ?: "Pair a Mac/Android in Vidplayer Link first")
                 },
             )
         }
@@ -2357,6 +2452,7 @@ class PlayerViewModel(
     }
 
     override fun onCleared() {
+        vidplayerLinkBridge.unregisterActivePlayer(remoteController)
         if (!closing) {
             prepareForClose()
         }

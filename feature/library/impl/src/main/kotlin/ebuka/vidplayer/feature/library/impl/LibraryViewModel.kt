@@ -12,6 +12,9 @@ import androidx.media3.common.Player
 import ebuka.vidplayer.core.data.fs.FilesystemVideoScanner
 import ebuka.vidplayer.core.data.local.db.VideoDao
 import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
+import ebuka.vidplayer.core.data.network.VidplayerLinkBridge
+import ebuka.vidplayer.core.data.network.VidplayerLinkClient
+import ebuka.vidplayer.core.data.network.VidplayerLinkHostServer
 import ebuka.vidplayer.core.data.repository.LibraryRepository
 import ebuka.vidplayer.core.data.security.BiometricVaultManager
 import ebuka.vidplayer.core.model.DuplicateMatchKind
@@ -19,6 +22,7 @@ import ebuka.vidplayer.core.model.DuplicateScanProgress
 import ebuka.vidplayer.core.model.FolderEntry
 import ebuka.vidplayer.core.model.LibraryLayoutMode
 import ebuka.vidplayer.core.model.LibraryViewMode
+import ebuka.vidplayer.core.model.LinkRemotePlaybackStateDto
 import ebuka.vidplayer.core.model.MediaSource
 import ebuka.vidplayer.core.model.MediaTechInfo
 import ebuka.vidplayer.core.model.PlaybackProgress
@@ -33,6 +37,9 @@ import ebuka.vidplayer.core.model.SpeechPackId
 import ebuka.vidplayer.core.model.SpeechPackState
 import ebuka.vidplayer.core.model.VideoFormats
 import ebuka.vidplayer.core.model.VideoItem
+import ebuka.vidplayer.core.model.VidplayerLinkDiscoveredDevice
+import ebuka.vidplayer.core.model.VidplayerLinkHostState
+import ebuka.vidplayer.core.model.VidplayerLinkPeer
 import ebuka.vidplayer.core.model.VisualIndexDensity
 import ebuka.vidplayer.core.model.VisualIndexProgress
 import ebuka.vidplayer.core.model.VisualModelState
@@ -155,12 +162,18 @@ class LibraryViewModel(
     private val speechModelManager: SpeechModelManager,
     private val videoDao: VideoDao,
     private val duplicateFinderEngine: DuplicateFinderEngine,
+    private val vidplayerLinkClient: VidplayerLinkClient,
+    private val vidplayerLinkHostServer: VidplayerLinkHostServer,
+    private val vidplayerLinkBridge: VidplayerLinkBridge,
 ) : ViewModel() {
 
     val searchFieldState = TextFieldState()
     val visualModelState: StateFlow<VisualModelState> = visualIndexCoordinator.modelState
     val visualIndexProgress: StateFlow<VisualIndexProgress> = visualIndexCoordinator.indexProgress
     val speechPacks: StateFlow<Map<SpeechPackId, SpeechPackState>> = speechModelManager.packs
+    val linkHostState: StateFlow<VidplayerLinkHostState> = vidplayerLinkHostServer.state
+    val pairedLinkPeers: StateFlow<List<VidplayerLinkPeer>> = vidplayerLinkClient.pairedPeers
+    val discoveredLinkDevices: StateFlow<List<VidplayerLinkDiscoveredDevice>> = vidplayerLinkClient.discoveredDevices
 
     private val _duplicatesState = MutableStateFlow(DuplicatesUiState())
     val duplicatesState: StateFlow<DuplicatesUiState> = _duplicatesState.asStateFlow()
@@ -799,9 +812,11 @@ class LibraryViewModel(
                 )
             }
         }
+        val activePeer = vidplayerLinkClient.peerForSource(uiState.value.activeSourceId)
         if (
-            visualModelState.value.status != VisualModelStatus.READY ||
-            visualIndexProgress.value.totalEmbeddings <= 0
+            activePeer == null &&
+            (visualModelState.value.status != VisualModelStatus.READY ||
+                visualIndexProgress.value.totalEmbeddings <= 0)
         ) {
             return
         }
@@ -809,11 +824,15 @@ class LibraryViewModel(
             delay(320L)
             visualSearchRuntime.update { it.copy(isSearching = true) }
             val lockedIds = computeLockedSourceIds()
-            val hits = visualIndexCoordinator.searchByText(
-                query = trimmed,
-                activeSourceId = uiState.value.activeSourceId,
-                lockedSourceIds = lockedIds,
-            )
+            val hits = if (activePeer != null) {
+                vidplayerLinkClient.searchText(activePeer, trimmed)
+            } else {
+                visualIndexCoordinator.searchByText(
+                    query = trimmed,
+                    activeSourceId = uiState.value.activeSourceId,
+                    lockedSourceIds = lockedIds,
+                )
+            }
             if (rawQuery.value.trim() == trimmed && !visualSearchRuntime.value.isExplicitVisualQuery) {
                 visualSearchRuntime.value = VisualSearchRuntime(
                     isSearching = false,
@@ -829,15 +848,18 @@ class LibraryViewModel(
         label: String = "Photo search",
         openSheetIfNotReady: Boolean = false,
     ) {
-        if (visualModelState.value.status != VisualModelStatus.READY) {
-            localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
-            if (openSheetIfNotReady) _promptSmartSearchSheet.value = true
-            return
-        }
-        if (visualIndexProgress.value.totalEmbeddings <= 0) {
-            localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
-            if (openSheetIfNotReady) _promptSmartSearchSheet.value = true
-            return
+        val activePeer = vidplayerLinkClient.peerForSource(uiState.value.activeSourceId)
+        if (activePeer == null) {
+            if (visualModelState.value.status != VisualModelStatus.READY) {
+                localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
+                if (openSheetIfNotReady) _promptSmartSearchSheet.value = true
+                return
+            }
+            if (visualIndexProgress.value.totalEmbeddings <= 0) {
+                localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
+                if (openSheetIfNotReady) _promptSmartSearchSheet.value = true
+                return
+            }
         }
         textVectorSearchJob?.cancel()
         explicitVisualSearchJob?.cancel()
@@ -861,11 +883,18 @@ class LibraryViewModel(
                 queryImageUri = effectiveUri.toString(),
                 isExplicitVisualQuery = true,
             )
-            val hits = visualIndexCoordinator.searchByImageUri(
-                imageUri = effectiveUri,
-                activeSourceId = uiState.value.activeSourceId,
-                lockedSourceIds = computeLockedSourceIds(),
-            )
+            val hits = if (activePeer != null) {
+                val bytes = runCatching {
+                    savedPath?.let { java.io.File(it).readBytes() }
+                }.getOrNull() ?: ByteArray(0)
+                vidplayerLinkClient.searchImage(activePeer, bytes)
+            } else {
+                visualIndexCoordinator.searchByImageUri(
+                    imageUri = effectiveUri,
+                    activeSourceId = uiState.value.activeSourceId,
+                    lockedSourceIds = computeLockedSourceIds(),
+                )
+            }
             visualSearchRuntime.update {
                 it.copy(isSearching = false, hits = hits)
             }
@@ -873,13 +902,16 @@ class LibraryViewModel(
     }
 
     fun onFindSimilarVideo(video: VideoItem) {
-        if (visualModelState.value.status != VisualModelStatus.READY) {
-            localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
-            return
-        }
-        if (visualIndexProgress.value.totalEmbeddings <= 0) {
-            localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
-            return
+        val remotePeer = vidplayerLinkClient.peerForSource(video.sourceId)
+        if (remotePeer == null) {
+            if (visualModelState.value.status != VisualModelStatus.READY) {
+                localOverlay.update { it.copy(actionMessage = "Download the Smart Search model first") }
+                return
+            }
+            if (visualIndexProgress.value.totalEmbeddings <= 0) {
+                localOverlay.update { it.copy(actionMessage = "Index your library in Smart Search first") }
+                return
+            }
         }
         onCloseInspect()
         textVectorSearchJob?.cancel()
@@ -903,17 +935,88 @@ class LibraryViewModel(
                 queryImageUri = video.thumbnailPath,
                 isExplicitVisualQuery = true,
             )
-            val hits = visualIndexCoordinator.searchSimilarToVideo(
-                videoId = video.id,
-                fallbackThumbnailPath = video.thumbnailPath,
-                activeSourceId = uiState.value.activeSourceId,
-                lockedSourceIds = computeLockedSourceIds(),
-            )
+            val hits = if (remotePeer != null) {
+                vidplayerLinkClient.searchSimilar(remotePeer, video.id)
+            } else {
+                visualIndexCoordinator.searchSimilarToVideo(
+                    videoId = video.id,
+                    fallbackThumbnailPath = video.thumbnailPath,
+                    activeSourceId = uiState.value.activeSourceId,
+                    lockedSourceIds = computeLockedSourceIds(),
+                )
+            }
             visualSearchRuntime.update {
                 it.copy(isSearching = false, hits = hits)
             }
         }
     }
+
+    fun isActiveSourceRemotePeer(): Boolean =
+        vidplayerLinkClient.peerForSource(uiState.value.activeSourceId) != null
+
+    fun onToggleLinkHost(enabled: Boolean) {
+        if (!vidplayerLinkBridge.requestHostRunning(enabled)) {
+            if (enabled) vidplayerLinkHostServer.start() else vidplayerLinkHostServer.stop()
+        }
+    }
+
+    fun onRegenerateLinkPin() = vidplayerLinkHostServer.regeneratePin()
+    fun onRevokeLinkTokens() {
+        vidplayerLinkHostServer.revokeAllTokens()
+        localOverlay.update { it.copy(actionMessage = "Revoked paired device tokens") }
+    }
+    fun onSetLinkIncludeLockedVault(include: Boolean) = vidplayerLinkHostServer.setIncludeLockedVault(include)
+    fun onStartLinkDiscovery() = vidplayerLinkClient.startDiscovery()
+    fun onStopLinkDiscovery() = vidplayerLinkClient.stopDiscovery()
+
+    fun onPairLinkDevice(
+        rawUrl: String,
+        pin: String,
+        onResult: (Result<VidplayerLinkPeer>) -> Unit,
+    ) {
+        viewModelScope.launch {
+            val res = libraryRepository.pairVidplayerLinkDevice(rawUrl, pin)
+            res.fold(
+                onSuccess = { (source, peer) ->
+                    localOverlay.update { it.copy(actionMessage = "Paired with ${source.name} (${source.videoCount} videos)") }
+                    onResult(Result.success(peer))
+                },
+                onFailure = { err ->
+                    onResult(Result.failure(err))
+                },
+            )
+        }
+    }
+
+    fun onSyncLinkPeer(peer: VidplayerLinkPeer) {
+        viewModelScope.launch {
+            localOverlay.update { it.copy(isSyncing = true) }
+            libraryRepository.syncSource(peer.id).fold(
+                onSuccess = { count ->
+                    localOverlay.update { it.copy(isSyncing = false, actionMessage = "Synced ${peer.name} ($count videos)") }
+                },
+                onFailure = { err ->
+                    localOverlay.update { it.copy(isSyncing = false, actionMessage = err.message ?: "Could not reach ${peer.name}") }
+                },
+            )
+        }
+    }
+
+    fun onUnpairLinkPeer(peer: VidplayerLinkPeer) {
+        viewModelScope.launch {
+            libraryRepository.removeSource(peer.id)
+            localOverlay.update { it.copy(actionMessage = "Unpaired ${peer.name}") }
+        }
+    }
+
+    suspend fun fetchRemoteLinkState(peer: VidplayerLinkPeer): LinkRemotePlaybackStateDto? =
+        vidplayerLinkClient.fetchRemoteState(peer)
+
+    suspend fun sendRemoteLinkCommand(
+        peer: VidplayerLinkPeer,
+        action: String,
+        value: Double?,
+    ): LinkRemotePlaybackStateDto? = vidplayerLinkClient.sendRemoteCommand(peer, action, value)
 
     private fun runBitmapVisualSearch(label: String, bitmap: Bitmap, excludeVideoId: String?) {
         textVectorSearchJob?.cancel()

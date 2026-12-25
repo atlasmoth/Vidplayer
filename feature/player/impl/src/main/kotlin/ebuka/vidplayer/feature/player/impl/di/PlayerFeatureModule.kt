@@ -68,6 +68,9 @@ val playerFeatureModule = module {
             speechModelManager = get(),
             offlineSubtitleGenerator = get(),
             aiDubController = get(),
+            vidplayerLinkBridge = get(),
+            vidplayerLinkClient = get(),
+            vidplayerLinkHostServer = get(),
         )
     }
 

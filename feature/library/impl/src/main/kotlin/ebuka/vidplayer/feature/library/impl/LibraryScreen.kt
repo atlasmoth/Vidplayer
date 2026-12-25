@@ -209,6 +209,9 @@ fun LibraryScreen(
     val visualIndexProgress by viewModel.visualIndexProgress.collectAsStateWithLifecycle()
     val speechPacks by viewModel.speechPacks.collectAsStateWithLifecycle()
     val duplicatesState by viewModel.duplicatesState.collectAsStateWithLifecycle()
+    val linkHostState by viewModel.linkHostState.collectAsStateWithLifecycle()
+    val pairedLinkPeers by viewModel.pairedLinkPeers.collectAsStateWithLifecycle()
+    val discoveredLinkDevices by viewModel.discoveredLinkDevices.collectAsStateWithLifecycle()
     val promptSmartSearchSheet by viewModel.promptSmartSearchSheet.collectAsStateWithLifecycle()
     val metrics = rememberAdaptiveMetrics()
     val gridState = rememberLazyGridState()
@@ -223,6 +226,7 @@ fun LibraryScreen(
     var pendingClearHistoryAction by remember { mutableStateOf<ClearHistoryAction?>(null) }
     var showSmartSearchSheet by remember { mutableStateOf(false) }
     var showDuplicatesSheet by remember { mutableStateOf(false) }
+    var showLinkSheet by remember { mutableStateOf(false) }
     var showRecentlyWatchedSidebar by remember { mutableStateOf(false) }
     var showFolderBrowserDialog by rememberSaveable { mutableStateOf(false) }
     var pendingOpenFolderBrowser by rememberSaveable { mutableStateOf(false) }
@@ -240,7 +244,10 @@ fun LibraryScreen(
     }
 
     val launchImageSearch: () -> Unit = {
-        if (visualModelState.status == VisualModelStatus.READY && visualIndexProgress.totalEmbeddings > 0) {
+        if (
+            viewModel.isActiveSourceRemotePeer() ||
+            (visualModelState.status == VisualModelStatus.READY && visualIndexProgress.totalEmbeddings > 0)
+        ) {
             imageSearchPicker.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly),
             )
@@ -519,6 +526,24 @@ fun LibraryScreen(
 
                 WideNavigationRailItem(
                     railExpanded = railExpanded,
+                    selected = showLinkSheet,
+                    onClick = { showLinkSheet = true },
+                    icon = {
+                        Icon(
+                            imageVector = Icons.Rounded.Lan,
+                            contentDescription = "Vidplayer Link",
+                            tint = if (linkHostState.isRunning) {
+                                Color(0xFF81C784)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    },
+                    label = { Text("Link") },
+                )
+
+                WideNavigationRailItem(
+                    railExpanded = railExpanded,
                     selected = false,
                     onClick = onOpenSources,
                     icon = {
@@ -554,6 +579,8 @@ fun LibraryScreen(
                     onClearSearchHistory = viewModel::onClearSearchHistory,
                     onOpenSmartSearch = { showSmartSearchSheet = true },
                     onOpenDuplicates = { showDuplicatesSheet = true },
+                    onOpenLink = { showLinkSheet = true },
+                    linkHostRunning = linkHostState.isRunning,
                     onSelectSource = viewModel::onSelectSource,
                     onSetLayoutMode = viewModel::onSetLayoutMode,
                     onAddFolder = requestAddFolder,
@@ -1160,6 +1187,30 @@ fun LibraryScreen(
             },
             onEnsureThumbnail = viewModel::ensureThumbnail,
             onDismiss = { showDuplicatesSheet = false },
+        )
+    }
+
+    if (showLinkSheet) {
+        VidplayerLinkSheet(
+            hostState = linkHostState,
+            pairedPeers = pairedLinkPeers,
+            discoveredDevices = discoveredLinkDevices,
+            onToggleHost = viewModel::onToggleLinkHost,
+            onRegeneratePin = viewModel::onRegenerateLinkPin,
+            onRevokeTokens = viewModel::onRevokeLinkTokens,
+            onSetIncludeLockedVault = viewModel::onSetLinkIncludeLockedVault,
+            onStartDiscovery = viewModel::onStartLinkDiscovery,
+            onStopDiscovery = viewModel::onStopLinkDiscovery,
+            onPair = viewModel::onPairLinkDevice,
+            onBrowsePeer = { peer ->
+                viewModel.onSelectSource(peer.id)
+                viewModel.onSetViewMode(LibraryViewMode.ALL)
+            },
+            onSyncPeer = viewModel::onSyncLinkPeer,
+            onUnpairPeer = viewModel::onUnpairLinkPeer,
+            onFetchRemoteState = viewModel::fetchRemoteLinkState,
+            onSendRemoteCommand = viewModel::sendRemoteLinkCommand,
+            onDismiss = { showLinkSheet = false },
         )
     }
 
@@ -2191,6 +2242,8 @@ private fun LibraryTopHeader(
     onClearSearchHistory: () -> Unit,
     onOpenSmartSearch: () -> Unit,
     onOpenDuplicates: () -> Unit,
+    onOpenLink: () -> Unit,
+    linkHostRunning: Boolean,
     onSelectSource: (String?) -> Unit,
     onSetLayoutMode: (LibraryLayoutMode) -> Unit,
     onAddFolder: () -> Unit,
@@ -2309,6 +2362,13 @@ private fun LibraryTopHeader(
                                         Icon(
                                             imageVector = Icons.Rounded.FileCopy,
                                             contentDescription = "Duplicate Finder",
+                                        )
+                                    }
+                                    FilledTonalIconButton(onClick = onOpenLink) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lan,
+                                            contentDescription = "Vidplayer Link",
+                                            tint = if (linkHostRunning) Color(0xFF81C784) else MaterialTheme.colorScheme.onSecondaryContainer,
                                         )
                                     }
                                 }
