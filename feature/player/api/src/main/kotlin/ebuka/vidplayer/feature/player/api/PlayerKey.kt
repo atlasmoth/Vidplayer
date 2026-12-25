@@ -10,4 +10,6 @@ data class PlayerKey(
     val externalUri: String? = null,
     val startPositionMs: Long? = null,
     val isStandaloneWindow: Boolean = false,
+    val transitionOrigin: String? = null,
+    val previewThumbnailPath: String? = null,
 ) : NavKey
