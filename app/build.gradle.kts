@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.vidplayer.android.application)
     alias(libs.plugins.vidplayer.android.compose)
+    alias(libs.plugins.ksp)
 }
 
 val keystorePropsFile = rootProject.file("keystore.properties")
@@ -79,6 +80,8 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.biometric)
+    implementation(libs.androidx.appfunctions)
+    ksp(libs.androidx.appfunctions.compiler)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.lifecycle.runtime.compose)

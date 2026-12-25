@@ -98,6 +98,21 @@
             android:foregroundServiceType="dataSync" />
 
         <service
+            android:name=".appfunctions.VidplayerAppFunctionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_APP_FUNCTION_SERVICE">
+            <property
+                android:name="android.app.appfunctions"
+                android:value="vidplayer_app_functions.xml" />
+            <meta-data
+                android:name="android.app.appfunctions.APP_METADATA"
+                android:resource="@xml/vidplayer_app_metadata" />
+            <intent-filter>
+                <action android:name="android.app.appfunctions.AppFunctionService" />
+            </intent-filter>
+        </service>
+
+        <service
             android:name="ebuka.vidplayer.core.player.PlaybackService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback">

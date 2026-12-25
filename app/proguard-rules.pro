@@ -1,5 +1,6 @@
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod, RuntimeVisibleAnnotations
 
+-keep class ebuka.vidplayer.app.appfunctions.** { *; }
 -keep class ebuka.vidplayer.core.model.** { *; }
 -keep class ebuka.vidplayer.core.data.network.** { *; }
 -keep class ebuka.vidplayer.core.data.work.** { *; }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Vidplayer</string>
+    <string name="app_functions_display_description">Search your videos by visual scene or title, jump to exact timestamps, resume watch history, find duplicates, and hand off playback to paired Vidplayer Link devices.</string>
 </resources>
