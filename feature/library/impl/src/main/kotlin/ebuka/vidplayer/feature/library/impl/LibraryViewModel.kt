@@ -367,18 +367,35 @@ class LibraryViewModel(
                 visualRuntime.hits.mapNotNull { hit -> allVisibleById[hit.videoId] }
             }
             liveQuery.isNotBlank() && visualRuntime.hits.isNotEmpty() -> {
+                val queryLower = liveQuery.lowercase()
                 val seen = HashSet<String>(visibleRawVideos.size + visualRuntime.hits.size)
-                val out = ArrayList<VideoItem>(visibleRawVideos.size + visualRuntime.hits.size)
+                val textMatches = ArrayList<VideoItem>(visibleRawVideos.size)
                 for (v in visibleRawVideos) {
-                    if (seen.add(v.id)) out += v
+                    if (seen.add(v.id)) textMatches += v
                 }
+                // Tier 1 (all text matches first): exact/prefix title -> title substring -> file/path match,
+                // tie-breaking within the same text tier by semantic score then title.
+                textMatches.sortWith(
+                    compareByDescending<VideoItem> { textMatchRank(it, queryLower) }
+                        .thenByDescending { activeHitsMap[it.id]?.score ?: -1f }
+                        .thenBy { it.title.lowercase() },
+                )
+                // Tier 2 (semantic-only hits strictly after text matches), already ordered by score descending.
+                val semanticOnly = ArrayList<VideoItem>(visualRuntime.hits.size)
                 for (hit in visualRuntime.hits) {
                     val matched = allVisibleById[hit.videoId]
                     if (matched != null && seen.add(matched.id)) {
-                        out += matched
+                        semanticOnly += matched
                     }
                 }
-                out
+                textMatches + semanticOnly
+            }
+            liveQuery.isNotBlank() -> {
+                val queryLower = liveQuery.lowercase()
+                visibleRawVideos.sortedWith(
+                    compareByDescending<VideoItem> { textMatchRank(it, queryLower) }
+                        .thenBy { it.title.lowercase() },
+                )
             }
             else -> visibleRawVideos
         }
@@ -496,6 +513,19 @@ class LibraryViewModel(
 
     fun consumePromptSmartSearchSheet() {
         _promptSmartSearchSheet.value = false
+    }
+
+    private fun textMatchRank(video: VideoItem, queryLower: String): Int {
+        val titleLower = video.title.lowercase()
+        if (titleLower == queryLower || titleLower.startsWith(queryLower)) return 3
+        if (titleLower.contains(queryLower)) return 2
+        if (
+            video.fileName.lowercase().contains(queryLower) ||
+            video.relativePath.lowercase().contains(queryLower)
+        ) {
+            return 1
+        }
+        return 0
     }
 
     private fun buildFolderLevel(
