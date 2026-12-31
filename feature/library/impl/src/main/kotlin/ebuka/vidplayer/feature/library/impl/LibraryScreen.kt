@@ -890,6 +890,7 @@ fun LibraryScreen(
                                         val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
                                         val isPreviewing = state.previewState.activeVideoId == video.id
                                         val visualHit = state.visualSearchHits[video.id]
+                                        val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
                                         VideoGridCard(
                                             video = video,
                                             progressFraction = progress,
@@ -899,13 +900,12 @@ fun LibraryScreen(
                                             visualHit = visualHit,
                                             onOpen = {
                                                 viewModel.stopPreview()
-                                                val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
                                                 onOpenVideo(video, jumpMs, VidplayerTransitionOrigins.GRID)
                                             },
                                             onInspect = { viewModel.onInspectVideo(video) },
                                             onToggleFavorite = { viewModel.onToggleFavorite(video) },
                                             onRequestThumbnail = { viewModel.ensureThumbnail(video) },
-                                            onStartPreview = { viewModel.startPreview(video) },
+                                            onStartPreview = { viewModel.startPreview(video, jumpMs) },
                                             onStopPreview = viewModel::stopPreview,
                                             onBeginPreviewScrub = viewModel::beginPreviewScrub,
                                             onScrubPreview = viewModel::scrubPreview,
@@ -1043,6 +1043,7 @@ fun LibraryScreen(
                                         val progress = state.progressMap[video.id]?.progressFraction() ?: 0f
                                         val isPreviewing = state.previewState.activeVideoId == video.id
                                         val visualHit = state.visualSearchHits[video.id]
+                                        val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
                                         VideoListRow(
                                             video = video,
                                             progressFraction = progress,
@@ -1054,13 +1055,12 @@ fun LibraryScreen(
                                             visualHit = visualHit,
                                             onOpen = {
                                                 viewModel.stopPreview()
-                                                val jumpMs = visualHit?.takeIf { it.isVisualMatch && it.matchedTimestampMs > 0L }?.matchedTimestampMs
                                                 onOpenVideo(video, jumpMs, VidplayerTransitionOrigins.LIST)
                                             },
                                             onInspect = { viewModel.onInspectVideo(video) },
                                             onToggleFavorite = { viewModel.onToggleFavorite(video) },
                                             onRequestThumbnail = { viewModel.ensureThumbnail(video) },
-                                            onStartPreview = { viewModel.startPreview(video) },
+                                            onStartPreview = { viewModel.startPreview(video, jumpMs) },
                                             onStopPreview = viewModel::stopPreview,
                                             onBeginPreviewScrub = viewModel::beginPreviewScrub,
                                             onScrubPreview = viewModel::scrubPreview,
@@ -1122,7 +1122,7 @@ fun LibraryScreen(
             onSelectVideo = { video -> onOpenVideo(video, null, VidplayerTransitionOrigins.SIDEBAR) },
             onInspectVideo = viewModel::onInspectVideo,
             onEnsureThumbnail = viewModel::ensureThumbnail,
-            onStartPreview = viewModel::startPreview,
+            onStartPreview = { viewModel.startPreview(it) },
             onStopPreview = viewModel::stopPreview,
             onClose = { showRecentlyWatchedSidebar = false },
         )

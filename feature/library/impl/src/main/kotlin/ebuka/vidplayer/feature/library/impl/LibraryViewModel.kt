@@ -1300,8 +1300,8 @@ class LibraryViewModel(
         }
     }
 
-    fun startPreview(video: VideoItem) {
-        previewController.startPreview(video.id, video.uri)
+    fun startPreview(video: VideoItem, startPositionMs: Long? = null) {
+        previewController.startPreview(video.id, video.uri, startPositionMs ?: 0L)
     }
 
     fun beginPreviewScrub() = previewController.beginScrub()

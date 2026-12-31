@@ -94,6 +94,9 @@ fun VideoGridCard(
     val scope = rememberCoroutineScope()
     val latestIsPreviewing by rememberUpdatedState(isPreviewing)
     val latestPreviewDuration by rememberUpdatedState(previewState.durationMs)
+    val latestOnStartPreview by rememberUpdatedState(onStartPreview)
+    val latestOnStopPreview by rememberUpdatedState(onStopPreview)
+    val latestOnScrubPreview by rememberUpdatedState(onScrubPreview)
     val hue = remember(video.id) { VideoFormats.hueForId(video.id) }
     val posterGradient = remember(hue) {
         Brush.linearGradient(
@@ -136,30 +139,44 @@ fun VideoGridCard(
             .pointerInput(video.id) {
                 var hoverJob: Job? = null
                 var hoverActive = false
+                var anchorX: Float? = null
+                var scrubUnlocked = false
                 var lastScrubMs = 0L
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         when (event.type) {
                             PointerEventType.Enter -> {
+                                anchorX = event.changes.firstOrNull()?.position?.x
+                                scrubUnlocked = false
                                 hoverJob?.cancel()
                                 hoverJob = scope.launch {
                                     delay(260L)
                                     hoverActive = true
-                                    onStartPreview()
+                                    latestOnStartPreview()
                                 }
                             }
                             PointerEventType.Move -> {
                                 val change = event.changes.firstOrNull()
                                 if (change != null && latestIsPreviewing && hoverActive) {
-                                    val dur = latestPreviewDuration
-                                    val w = size.width.toFloat()
-                                    if (dur > 0L && w > 0f) {
-                                        val ratio = (change.position.x / w).coerceIn(0f, 1f)
-                                        val target = (dur * ratio).toLong()
-                                        if (kotlin.math.abs(target - lastScrubMs) > 450L) {
-                                            lastScrubMs = target
-                                            onScrubPreview(target)
+                                    if (!scrubUnlocked) {
+                                        val startX = anchorX
+                                        if (startX == null) {
+                                            anchorX = change.position.x
+                                        } else if (kotlin.math.abs(change.position.x - startX) >= 28f) {
+                                            scrubUnlocked = true
+                                        }
+                                    }
+                                    if (scrubUnlocked) {
+                                        val dur = latestPreviewDuration
+                                        val w = size.width.toFloat()
+                                        if (dur > 0L && w > 0f) {
+                                            val ratio = (change.position.x / w).coerceIn(0f, 1f)
+                                            val target = (dur * ratio).toLong()
+                                            if (kotlin.math.abs(target - lastScrubMs) > 450L) {
+                                                lastScrubMs = target
+                                                latestOnScrubPreview(target)
+                                            }
                                         }
                                     }
                                 }
@@ -167,9 +184,11 @@ fun VideoGridCard(
                             PointerEventType.Exit -> {
                                 hoverJob?.cancel()
                                 hoverJob = null
+                                anchorX = null
+                                scrubUnlocked = false
                                 if (hoverActive) {
                                     hoverActive = false
-                                    onStopPreview()
+                                    latestOnStopPreview()
                                 }
                             }
                             else -> Unit
@@ -490,6 +509,9 @@ fun VideoListRow(
     val scope = rememberCoroutineScope()
     val latestIsPreviewing by rememberUpdatedState(isPreviewing)
     val latestPreviewDuration by rememberUpdatedState(previewState.durationMs)
+    val latestOnStartPreview by rememberUpdatedState(onStartPreview)
+    val latestOnStopPreview by rememberUpdatedState(onStopPreview)
+    val latestOnScrubPreview by rememberUpdatedState(onScrubPreview)
     val hue = remember(video.id) { VideoFormats.hueForId(video.id) }
     val posterGradient = remember(hue) {
         Brush.linearGradient(
@@ -530,30 +552,44 @@ fun VideoListRow(
             .pointerInput(video.id) {
                 var hoverJob: Job? = null
                 var hoverActive = false
+                var anchorX: Float? = null
+                var scrubUnlocked = false
                 var lastScrubMs = 0L
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent()
                         when (event.type) {
                             PointerEventType.Enter -> {
+                                anchorX = event.changes.firstOrNull()?.position?.x
+                                scrubUnlocked = false
                                 hoverJob?.cancel()
                                 hoverJob = scope.launch {
                                     delay(260L)
                                     hoverActive = true
-                                    onStartPreview()
+                                    latestOnStartPreview()
                                 }
                             }
                             PointerEventType.Move -> {
                                 val change = event.changes.firstOrNull()
                                 if (change != null && latestIsPreviewing && hoverActive) {
-                                    val dur = latestPreviewDuration
-                                    val w = size.width.toFloat()
-                                    if (dur > 0L && w > 0f) {
-                                        val ratio = (change.position.x / w).coerceIn(0f, 1f)
-                                        val target = (dur * ratio).toLong()
-                                        if (kotlin.math.abs(target - lastScrubMs) > 450L) {
-                                            lastScrubMs = target
-                                            onScrubPreview(target)
+                                    if (!scrubUnlocked) {
+                                        val startX = anchorX
+                                        if (startX == null) {
+                                            anchorX = change.position.x
+                                        } else if (kotlin.math.abs(change.position.x - startX) >= 28f) {
+                                            scrubUnlocked = true
+                                        }
+                                    }
+                                    if (scrubUnlocked) {
+                                        val dur = latestPreviewDuration
+                                        val w = size.width.toFloat()
+                                        if (dur > 0L && w > 0f) {
+                                            val ratio = (change.position.x / w).coerceIn(0f, 1f)
+                                            val target = (dur * ratio).toLong()
+                                            if (kotlin.math.abs(target - lastScrubMs) > 450L) {
+                                                lastScrubMs = target
+                                                latestOnScrubPreview(target)
+                                            }
                                         }
                                     }
                                 }
@@ -561,9 +597,11 @@ fun VideoListRow(
                             PointerEventType.Exit -> {
                                 hoverJob?.cancel()
                                 hoverJob = null
+                                anchorX = null
+                                scrubUnlocked = false
                                 if (hoverActive) {
                                     hoverActive = false
-                                    onStopPreview()
+                                    latestOnStopPreview()
                                 }
                             }
                             else -> Unit

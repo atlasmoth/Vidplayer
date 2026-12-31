@@ -32,6 +32,7 @@ class PreviewPlayerController(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var player: ExoPlayer? = null
     private var tickJob: Job? = null
+    private var activeStartPositionMs: Long = 0L
 
     private val _state = MutableStateFlow(PreviewState())
     val state: StateFlow<PreviewState> = _state.asStateFlow()
@@ -58,18 +59,25 @@ class PreviewPlayerController(
         }
     }
 
-    fun startPreview(videoId: String, uri: String) {
-        if (_state.value.activeVideoId == videoId && player != null && !_state.value.hasError) {
+    fun startPreview(videoId: String, uri: String, startPositionMs: Long = 0L) {
+        val startPos = startPositionMs.coerceAtLeast(0L)
+        if (
+            _state.value.activeVideoId == videoId &&
+            activeStartPositionMs == startPos &&
+            player != null &&
+            !_state.value.hasError
+        ) {
             return
         }
         val exo = player ?: mediaFactory.createPreviewPlayer().also {
             it.addListener(listener)
             player = it
         }
-        _state.value = PreviewState(activeVideoId = videoId)
+        activeStartPositionMs = startPos
+        _state.value = PreviewState(activeVideoId = videoId, positionMs = startPos)
         exo.stop()
         exo.clearMediaItems()
-        exo.setMediaItem(MediaItem.fromUri(Uri.parse(uri)))
+        exo.setMediaItem(MediaItem.fromUri(Uri.parse(uri)), startPos)
         exo.volume = 0f
         exo.repeatMode = Player.REPEAT_MODE_ONE
         exo.playWhenReady = true
@@ -107,6 +115,7 @@ class PreviewPlayerController(
             exo.stop()
             exo.clearMediaItems()
         }
+        activeStartPositionMs = 0L
         _state.value = PreviewState()
     }
 
@@ -118,6 +127,7 @@ class PreviewPlayerController(
             exo.release()
         }
         player = null
+        activeStartPositionMs = 0L
         _state.value = PreviewState()
     }
 
