@@ -1,8 +1,10 @@
 package ebuka.vidplayer.core.search
 
+import android.content.Context
 import ebuka.vidplayer.core.data.local.vector.VideoVectorEntity
 import ebuka.vidplayer.core.data.local.vector.VideoVectorEntity_
 import ebuka.vidplayer.core.model.ChapterMarker
+import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VisualSearchHit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -12,6 +14,17 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+@Serializable
+data class VideoVectorBinding(
+    val videoId: String,
+    val sourceId: String,
+    val contentKey: String,
+)
 
 data class VectorIndexStats(
     val indexedVideos: Int = 0,
@@ -20,15 +33,173 @@ data class VectorIndexStats(
 )
 
 class VectorIndexStore(
+    private val context: Context,
     private val storeProvider: ObjectBoxStoreProvider,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val json = Json { ignoreUnknownKeys = true }
+    private val bindingsFile: File
+        get() = File(context.filesDir, "vector_bindings.json")
+
+    private val bindingsLock = Any()
+    private val bindingsByVideoId = HashMap<String, VideoVectorBinding>()
+    private val videoIdsByContentKey = HashMap<String, MutableSet<String>>()
 
     private val _stats = MutableStateFlow(VectorIndexStats())
     val stats: StateFlow<VectorIndexStats> = _stats.asStateFlow()
 
     init {
+        loadBindingsFromDisk()
         scope.launch { refreshStats() }
+    }
+
+    private fun loadBindingsFromDisk() {
+        val loaded = runCatching {
+            val file = bindingsFile
+            if (!file.exists()) return@runCatching emptyList()
+            json.decodeFromString<List<VideoVectorBinding>>(file.readText())
+        }.getOrDefault(emptyList())
+
+        synchronized(bindingsLock) {
+            bindingsByVideoId.clear()
+            videoIdsByContentKey.clear()
+            for (b in loaded) {
+                bindingsByVideoId[b.videoId] = b
+                videoIdsByContentKey.getOrPut(b.contentKey) { HashSet() }.add(b.videoId)
+            }
+        }
+    }
+
+    private fun persistBindingsToDiskLocked() {
+        val snapshot = ArrayList(bindingsByVideoId.values)
+        runCatching {
+            val target = bindingsFile
+            val tmp = File(target.parentFile, "${target.name}.tmp")
+            tmp.writeText(json.encodeToString(snapshot))
+            if (!tmp.renameTo(target)) {
+                target.writeText(json.encodeToString(snapshot))
+                tmp.delete()
+            }
+        }
+    }
+
+    fun contentKeyForVideo(videoId: String): String = synchronized(bindingsLock) {
+        bindingsByVideoId[videoId]?.contentKey ?: videoId
+    }
+
+    /**
+     * Binds all active [videos] to their shared [contentKeys], migrates any legacy
+     * `videoId`-keyed ObjectBox vectors to `contentKey` in-place (preserving 100%
+     * of existing EmbeddingGemma 2 embeddings without re-indexing), removes duplicate
+     * rows when identical files were previously indexed twice, and prunes orphaned
+     * vectors whose referencing videos have all been deleted.
+     */
+    suspend fun bindAndMigrateInPlace(
+        videos: List<VideoItem>,
+        contentKeys: Map<String, String>,
+    ) = withContext(Dispatchers.IO) {
+        val validVideoIds = HashSet<String>(videos.size)
+        val validContentKeys = HashSet<String>(videos.size)
+
+        synchronized(bindingsLock) {
+            // 1. Upsert bindings for all currently active videos
+            for (video in videos) {
+                validVideoIds += video.id
+                val key = contentKeys[video.id] ?: video.id
+                validContentKeys += key
+                val next = VideoVectorBinding(videoId = video.id, sourceId = video.sourceId, contentKey = key)
+                val prev = bindingsByVideoId[video.id]
+                if (prev != next) {
+                    if (prev != null) {
+                        videoIdsByContentKey[prev.contentKey]?.remove(video.id)
+                        if (videoIdsByContentKey[prev.contentKey]?.isEmpty() == true) {
+                            videoIdsByContentKey.remove(prev.contentKey)
+                        }
+                    }
+                    bindingsByVideoId[video.id] = next
+                    videoIdsByContentKey.getOrPut(key) { HashSet() }.add(video.id)
+                }
+            }
+
+            // 2. Remove stale bindings for deleted videos
+            val staleVids = bindingsByVideoId.keys.filter { it !in validVideoIds }
+            for (vid in staleVids) {
+                val removed = bindingsByVideoId.remove(vid) ?: continue
+                videoIdsByContentKey[removed.contentKey]?.remove(vid)
+                if (videoIdsByContentKey[removed.contentKey]?.isEmpty() == true) {
+                    videoIdsByContentKey.remove(removed.contentKey)
+                }
+            }
+            persistBindingsToDiskLocked()
+        }
+
+        // 3. Re-key legacy ObjectBox rows in-place & prune duplicates/orphans in one transaction
+        val store = storeProvider.boxStore()
+        val box = storeProvider.vectorBox()
+        store.runInTx {
+            val allEntities = box.all
+            if (allEntities.isEmpty()) return@runInTx
+
+            // Group existing rows by their stored key (either already a contentKey or a legacy videoId)
+            val rowsByStoredKey = HashMap<String, MutableList<VideoVectorEntity>>()
+            for (entity in allEntities) {
+                val storedKey = entity.videoId ?: continue
+                rowsByStoredKey.getOrPut(storedKey) { ArrayList() }.add(entity)
+            }
+
+            // Track best passLevel already stored under each canonical contentKey
+            val bestPassByContentKey = HashMap<String, Int>()
+            for ((storedKey, rows) in rowsByStoredKey) {
+                if (storedKey in validContentKeys) {
+                    val maxPass = rows.maxOfOrNull { it.passLevel } ?: 0
+                    bestPassByContentKey[storedKey] = maxOf(bestPassByContentKey[storedKey] ?: 0, maxPass)
+                }
+            }
+
+            val toPut = ArrayList<VideoVectorEntity>()
+            val toDeleteIds = ArrayList<Long>()
+
+            for ((storedKey, rows) in rowsByStoredKey) {
+                if (storedKey in validContentKeys) {
+                    // Already stored under a live contentKey -> keep!
+                    continue
+                }
+                val migratedKey = contentKeys[storedKey]
+                if (migratedKey != null && migratedKey in validContentKeys) {
+                    val legacyMaxPass = rows.maxOfOrNull { it.passLevel } ?: 0
+                    val existingPass = bestPassByContentKey[migratedKey] ?: 0
+                    if (legacyMaxPass > existingPass) {
+                        // Drop any lower-pass rows previously stored under migratedKey
+                        rowsByStoredKey[migratedKey]?.forEach { toDeleteIds += it.id }
+                        // Re-key legacy rows in-place -> ZERO re-embedding!
+                        for (row in rows) {
+                            row.videoId = migratedKey
+                            row.sourceId = SHARED_CONTENT_SOURCE
+                            toPut += row
+                        }
+                        bestPassByContentKey[migratedKey] = legacyMaxPass
+                    } else {
+                        // Duplicate copy already indexed at >= passLevel -> remove redundant rows!
+                        for (row in rows) {
+                            toDeleteIds += row.id
+                        }
+                    }
+                } else {
+                    // Orphaned vector with no referencing active video -> prune
+                    for (row in rows) {
+                        toDeleteIds += row.id
+                    }
+                }
+            }
+
+            if (toDeleteIds.isNotEmpty()) {
+                box.removeByIds(toDeleteIds)
+            }
+            if (toPut.isNotEmpty()) {
+                box.put(toPut)
+            }
+        }
+        refreshStats()
     }
 
     suspend fun refreshStats() = withContext(Dispatchers.IO) {
@@ -37,26 +208,48 @@ class VectorIndexStore(
             VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION),
         ).build().use { it.find() }
 
-        val passByVideo = HashMap<String, Int>(entities.size / 4 + 16)
+        val passByKey = HashMap<String, Int>(entities.size / 4 + 16)
         for (entity in entities) {
-            val vid = entity.videoId ?: continue
-            val prev = passByVideo[vid] ?: 0
+            val key = entity.videoId ?: continue
+            val prev = passByKey[key] ?: 0
             if (entity.passLevel > prev) {
-                passByVideo[vid] = entity.passLevel
+                passByKey[key] = entity.passLevel
             }
         }
+
+        var indexedVideos = 0
         var deepCount = 0
-        for (level in passByVideo.values) {
-            if (level >= VideoVectorEntity.PASS_DEEP) deepCount++
+        synchronized(bindingsLock) {
+            if (bindingsByVideoId.isEmpty()) {
+                indexedVideos = passByKey.size
+                deepCount = passByKey.values.count { it >= VideoVectorEntity.PASS_DEEP }
+            } else {
+                val countedKeys = HashSet<String>()
+                for ((_, binding) in bindingsByVideoId) {
+                    val level = passByKey[binding.contentKey] ?: passByKey[binding.videoId] ?: continue
+                    indexedVideos++
+                    if (level >= VideoVectorEntity.PASS_DEEP) deepCount++
+                    countedKeys += binding.contentKey
+                    countedKeys += binding.videoId
+                }
+                // Include any legacy unmigrated rows not yet in bindings
+                for ((key, level) in passByKey) {
+                    if (key !in countedKeys && !key.startsWith("fp_")) {
+                        indexedVideos++
+                        if (level >= VideoVectorEntity.PASS_DEEP) deepCount++
+                    }
+                }
+            }
         }
+
         _stats.value = VectorIndexStats(
-            indexedVideos = passByVideo.size,
+            indexedVideos = indexedVideos,
             deepIndexedVideos = deepCount,
             totalEmbeddings = entities.size,
         )
     }
 
-    suspend fun getPassLevelByVideoId(modelVersion: String): Map<String, Int> = withContext(Dispatchers.IO) {
+    suspend fun getPassLevelByContentKey(modelVersion: String): Map<String, Int> = withContext(Dispatchers.IO) {
         val box = storeProvider.vectorBox()
         val entities = box.query(
             VideoVectorEntity_.modelVersion.equal(modelVersion),
@@ -64,33 +257,49 @@ class VectorIndexStore(
 
         val map = HashMap<String, Int>(entities.size / 4 + 16)
         for (entity in entities) {
-            val vid = entity.videoId ?: continue
-            val prev = map[vid] ?: 0
+            val key = entity.videoId ?: continue
+            val prev = map[key] ?: 0
             if (entity.passLevel > prev) {
-                map[vid] = entity.passLevel
+                map[key] = entity.passLevel
             }
         }
         map
     }
 
+    suspend fun getPassLevelByVideoId(modelVersion: String): Map<String, Int> = withContext(Dispatchers.IO) {
+        val byKey = getPassLevelByContentKey(modelVersion)
+        synchronized(bindingsLock) {
+            if (bindingsByVideoId.isEmpty()) return@withContext byKey
+            val out = HashMap<String, Int>(bindingsByVideoId.size)
+            for ((vid, binding) in bindingsByVideoId) {
+                val lvl = byKey[binding.contentKey] ?: byKey[vid]
+                if (lvl != null) out[vid] = lvl
+            }
+            out
+        }
+    }
+
     suspend fun getTitleEmbeddingForVideo(videoId: String, modelVersion: String): FloatArray? =
+        getTitleEmbeddingForContentKey(contentKeyForVideo(videoId), modelVersion)
+
+    suspend fun getTitleEmbeddingForContentKey(contentKey: String, modelVersion: String): FloatArray? =
         withContext(Dispatchers.IO) {
             val box = storeProvider.vectorBox()
             val entity = box.query(
-                VideoVectorEntity_.videoId.equal(videoId)
+                VideoVectorEntity_.videoId.equal(contentKey)
                     .and(VideoVectorEntity_.modelVersion.equal(modelVersion))
                     .and(VideoVectorEntity_.timestampMs.equal(VideoVectorEntity.TIMESTAMP_TITLE)),
             ).build().use { it.findFirst() }
             entity?.embedding
         }
 
-    suspend fun upsertVideoVectors(videoId: String, entities: List<VideoVectorEntity>) =
+    suspend fun upsertVideoVectors(contentOrVideoKey: String, entities: List<VideoVectorEntity>) =
         withContext(Dispatchers.IO) {
             val store = storeProvider.boxStore()
             val box = storeProvider.vectorBox()
             store.runInTx {
                 val existingIds = box.query(
-                    VideoVectorEntity_.videoId.equal(videoId),
+                    VideoVectorEntity_.videoId.equal(contentOrVideoKey),
                 ).build().use { it.findIds() }
                 if (existingIds.isNotEmpty()) {
                     box.remove(*existingIds)
@@ -116,9 +325,9 @@ class VectorIndexStore(
             val box = storeProvider.vectorBox()
             store.runInTx {
                 val toInsert = ArrayList<VideoVectorEntity>(batch.size * 2)
-                for ((videoId, entities) in batch) {
+                for ((key, entities) in batch) {
                     val existingIds = box.query(
-                        VideoVectorEntity_.videoId.equal(videoId),
+                        VideoVectorEntity_.videoId.equal(key),
                     ).build().use { it.findIds() }
                     if (existingIds.isNotEmpty()) {
                         box.remove(*existingIds)
@@ -144,12 +353,28 @@ class VectorIndexStore(
     }
 
     suspend fun pruneDeletedVideos(validVideoIds: Set<String>) = withContext(Dispatchers.IO) {
+        val liveKeys = HashSet<String>()
+        synchronized(bindingsLock) {
+            val staleVids = bindingsByVideoId.keys.filter { it !in validVideoIds }
+            var changed = false
+            for (vid in staleVids) {
+                val removed = bindingsByVideoId.remove(vid) ?: continue
+                videoIdsByContentKey[removed.contentKey]?.remove(vid)
+                if (videoIdsByContentKey[removed.contentKey]?.isEmpty() == true) {
+                    videoIdsByContentKey.remove(removed.contentKey)
+                }
+                changed = true
+            }
+            liveKeys.addAll(videoIdsByContentKey.keys)
+            if (changed) persistBindingsToDiskLocked()
+        }
+
         val box = storeProvider.vectorBox()
         val all = box.all
         val staleIds = ArrayList<Long>()
         for (entity in all) {
-            val vid = entity.videoId
-            if (vid == null || vid !in validVideoIds) {
+            val key = entity.videoId
+            if (key == null || (key !in liveKeys && key !in validVideoIds)) {
                 staleIds += entity.id
             }
         }
@@ -161,21 +386,50 @@ class VectorIndexStore(
 
     suspend fun deleteVectorsForVideos(videoIds: Set<String>) = withContext(Dispatchers.IO) {
         if (videoIds.isEmpty()) return@withContext
+        val keysToDelete = HashSet<String>()
+        synchronized(bindingsLock) {
+            var changed = false
+            for (vid in videoIds) {
+                val removed = bindingsByVideoId.remove(vid)
+                if (removed != null) {
+                    val remaining = videoIdsByContentKey[removed.contentKey]
+                    remaining?.remove(vid)
+                    if (remaining == null || remaining.isEmpty()) {
+                        videoIdsByContentKey.remove(removed.contentKey)
+                        keysToDelete += removed.contentKey
+                    }
+                    changed = true
+                } else {
+                    keysToDelete += vid
+                }
+            }
+            if (changed) persistBindingsToDiskLocked()
+        }
+
+        if (keysToDelete.isEmpty()) {
+            refreshStats()
+            return@withContext
+        }
         val box = storeProvider.vectorBox()
         val toRemove = ArrayList<Long>()
         for (entity in box.all) {
-            if (entity.videoId in videoIds) {
+            if (entity.videoId in keysToDelete) {
                 toRemove += entity.id
             }
         }
         if (toRemove.isNotEmpty()) {
             box.removeByIds(toRemove)
-            refreshStats()
         }
+        refreshStats()
     }
 
     suspend fun clear() = withContext(Dispatchers.IO) {
         storeProvider.vectorBox().removeAll()
+        synchronized(bindingsLock) {
+            bindingsByVideoId.clear()
+            videoIdsByContentKey.clear()
+            runCatching { bindingsFile.delete() }
+        }
         _stats.value = VectorIndexStats()
     }
 
@@ -190,47 +444,66 @@ class VectorIndexStore(
         val box = storeProvider.vectorBox()
         val maxCandidates = (maxResults * 14).coerceIn(256, 2_000)
 
-        var condition = VideoVectorEntity_.embedding.nearestNeighbors(queryVector, maxCandidates)
+        val condition = VideoVectorEntity_.embedding.nearestNeighbors(queryVector, maxCandidates)
             .and(VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION))
-        if (activeSourceId != null) {
-            condition = condition.and(VideoVectorEntity_.sourceId.equal(activeSourceId))
-        }
 
         val scored = box.query(condition).build().use { it.findWithScores() }
         if (scored.isEmpty()) return@withContext emptyList()
 
-        class VideoScoreAcc {
+        val excludedContentKey: String?
+        val bindingsSnapshot: Map<String, List<VideoVectorBinding>>
+        synchronized(bindingsLock) {
+            excludedContentKey = excludeVideoId?.let { bindingsByVideoId[it]?.contentKey ?: it }
+            bindingsSnapshot = videoIdsByContentKey.mapValues { (_, vids) ->
+                vids.mapNotNull { bindingsByVideoId[it] }
+            }
+        }
+
+        class ContentScoreAcc {
             var bestVisualScore: Float = Float.NEGATIVE_INFINITY
             var bestTimestampMs: Long = 0L
             var titleScore: Float = Float.NEGATIVE_INFINITY
         }
 
-        val accByVideo = HashMap<String, VideoScoreAcc>(minOf(scored.size, maxResults * 3))
+        val accByVideo = HashMap<String, ContentScoreAcc>(minOf(scored.size, maxResults * 3))
         for (item in scored) {
             val entity = item.get() ?: continue
-            val vid = entity.videoId ?: continue
-            val sid = entity.sourceId ?: ""
-            if (vid == excludeVideoId) continue
-            if (sid in lockedSourceIds) continue
-            if (activeSourceId != null && sid != activeSourceId) continue
+            val storedKey = entity.videoId ?: continue
+            if (excludeVideoId != null && (storedKey == excludeVideoId || storedKey == excludedContentKey)) continue
+
+            // Resolve targets via shared contentKey bindings (or legacy fallback if unmigrated)
+            val boundTargets = bindingsSnapshot[storedKey]
+            val targets: List<VideoVectorBinding> = if (!boundTargets.isNullOrEmpty()) {
+                boundTargets
+            } else if (!storedKey.startsWith("fp_")) {
+                listOf(VideoVectorBinding(videoId = storedKey, sourceId = entity.sourceId ?: "", contentKey = storedKey))
+            } else {
+                emptyList()
+            }
 
             // ObjectBox COSINE distance is in [0.0, 2.0] where similarity = 1.0 - distance.
             val similarity = (1.0 - item.score).toFloat().coerceIn(-1f, 1f)
-            val acc = accByVideo.getOrPut(vid) { VideoScoreAcc() }
-            when {
-                entity.timestampMs == VideoVectorEntity.TIMESTAMP_TITLE -> {
-                    if (similarity > acc.titleScore) acc.titleScore = similarity
-                }
-                entity.timestampMs == VideoVectorEntity.TIMESTAMP_THUMBNAIL -> {
-                    if (similarity > acc.bestVisualScore) {
-                        acc.bestVisualScore = similarity
-                        acc.bestTimestampMs = 0L
+            for (target in targets) {
+                if (target.videoId == excludeVideoId) continue
+                if (target.sourceId in lockedSourceIds) continue
+                if (activeSourceId != null && target.sourceId != activeSourceId) continue
+
+                val acc = accByVideo.getOrPut(target.videoId) { ContentScoreAcc() }
+                when {
+                    entity.timestampMs == VideoVectorEntity.TIMESTAMP_TITLE -> {
+                        if (similarity > acc.titleScore) acc.titleScore = similarity
                     }
-                }
-                else -> {
-                    if (similarity > acc.bestVisualScore) {
-                        acc.bestVisualScore = similarity
-                        acc.bestTimestampMs = entity.timestampMs.coerceAtLeast(0L)
+                    entity.timestampMs == VideoVectorEntity.TIMESTAMP_THUMBNAIL -> {
+                        if (similarity > acc.bestVisualScore) {
+                            acc.bestVisualScore = similarity
+                            acc.bestTimestampMs = 0L
+                        }
+                    }
+                    else -> {
+                        if (similarity > acc.bestVisualScore) {
+                            acc.bestVisualScore = similarity
+                            acc.bestTimestampMs = entity.timestampMs.coerceAtLeast(0L)
+                        }
                     }
                 }
             }
@@ -264,10 +537,18 @@ class VectorIndexStore(
 
     suspend fun averageVisualEmbedding(videoId: String): FloatArray? = withContext(Dispatchers.IO) {
         val box = storeProvider.vectorBox()
+        val key = contentKeyForVideo(videoId)
         val entities = box.query(
-            VideoVectorEntity_.videoId.equal(videoId)
+            VideoVectorEntity_.videoId.equal(key)
                 .and(VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION)),
         ).build().use { it.find() }
+            .ifEmpty {
+                if (key == videoId) emptyList()
+                else box.query(
+                    VideoVectorEntity_.videoId.equal(videoId)
+                        .and(VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION)),
+                ).build().use { it.find() }
+            }
         if (entities.isEmpty()) return@withContext null
 
         val visual = entities.filter { it.timestampMs != VideoVectorEntity.TIMESTAMP_TITLE && it.embedding != null }
@@ -290,8 +571,9 @@ class VectorIndexStore(
         durationMs: Long,
     ): List<ChapterMarker> = withContext(Dispatchers.IO) {
         val box = storeProvider.vectorBox()
+        val key = contentKeyForVideo(videoId)
         val keyframes = box.query(
-            VideoVectorEntity_.videoId.equal(videoId)
+            VideoVectorEntity_.videoId.equal(key)
                 .and(VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION))
                 .and(VideoVectorEntity_.timestampMs.greaterOrEqual(0L)),
         ).build().use { it.find() }
@@ -339,13 +621,24 @@ class VectorIndexStore(
             VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION),
         ).build().use { it.find() }
 
+        val keyToVideos = HashMap<String, MutableList<String>>()
+        synchronized(bindingsLock) {
+            for (vid in validVideoIds) {
+                val key = bindingsByVideoId[vid]?.contentKey ?: vid
+                keyToVideos.getOrPut(key) { ArrayList() }.add(vid)
+            }
+        }
+
         val byVideo = HashMap<String, MutableList<FloatArray>>()
         for (entity in entities) {
-            val vid = entity.videoId ?: continue
-            if (vid !in validVideoIds) continue
+            val storedKey = entity.videoId ?: continue
             if (entity.timestampMs == VideoVectorEntity.TIMESTAMP_TITLE) continue
             val vec = entity.embedding ?: continue
-            byVideo.getOrPut(vid) { ArrayList() }.add(vec)
+            val targets = keyToVideos[storedKey]
+                ?: if (storedKey in validVideoIds) listOf(storedKey) else continue
+            for (vid in targets) {
+                byVideo.getOrPut(vid) { ArrayList() }.add(vec)
+            }
         }
         if (byVideo.size < 2) return@withContext emptyList()
 
@@ -386,16 +679,20 @@ class VectorIndexStore(
 
             val seenNeighbors = HashSet<String>()
             for (scored in neighbors) {
-                val other = scored.get()?.videoId ?: continue
-                if (other == vid || other !in avgByVideo || !seenNeighbors.add(other)) continue
-                val otherAvg = avgByVideo[other] ?: continue
-                val sim = VectorMath.cosineFloat(avgVec, otherAvg)
-                if (sim >= minSimilarity) {
-                    union(vid, other)
-                    val prevA = bestPairSim[vid] ?: 0f
-                    if (sim > prevA) bestPairSim[vid] = sim
-                    val prevB = bestPairSim[other] ?: 0f
-                    if (sim > prevB) bestPairSim[other] = sim
+                val storedKey = scored.get()?.videoId ?: continue
+                val neighborVids = keyToVideos[storedKey]
+                    ?: if (storedKey in avgByVideo) listOf(storedKey) else continue
+                for (other in neighborVids) {
+                    if (other == vid || other !in avgByVideo || !seenNeighbors.add(other)) continue
+                    val otherAvg = avgByVideo[other] ?: continue
+                    val sim = VectorMath.cosineFloat(avgVec, otherAvg)
+                    if (sim >= minSimilarity) {
+                        union(vid, other)
+                        val prevA = bestPairSim[vid] ?: 0f
+                        if (sim > prevA) bestPairSim[vid] = sim
+                        val prevB = bestPairSim[other] ?: 0f
+                        if (sim > prevB) bestPairSim[other] = sim
+                    }
                 }
             }
         }
@@ -430,13 +727,24 @@ class VectorIndexStore(
             VideoVectorEntity_.modelVersion.equal(VisualModelManager.MODEL_VERSION),
         ).build().use { it.find() }
 
+        val keyToVideos = HashMap<String, MutableList<String>>()
+        synchronized(bindingsLock) {
+            for (vid in durationsByVideoId.keys) {
+                val key = bindingsByVideoId[vid]?.contentKey ?: vid
+                keyToVideos.getOrPut(key) { ArrayList() }.add(vid)
+            }
+        }
+
         val framesByVideo = HashMap<String, MutableList<FloatArray>>()
         for (entity in entities) {
-            val vid = entity.videoId ?: continue
-            if (vid !in durationsByVideoId) continue
+            val storedKey = entity.videoId ?: continue
             if (entity.timestampMs == VideoVectorEntity.TIMESTAMP_TITLE) continue
             val vec = entity.embedding ?: continue
-            framesByVideo.getOrPut(vid) { ArrayList() }.add(vec)
+            val targets = keyToVideos[storedKey]
+                ?: if (storedKey in durationsByVideoId) listOf(storedKey) else continue
+            for (vid in targets) {
+                framesByVideo.getOrPut(vid) { ArrayList() }.add(vec)
+            }
         }
         if (framesByVideo.size < 2) return@withContext emptyList()
 
@@ -492,6 +800,7 @@ class VectorIndexStore(
     }
 
     companion object {
+        const val SHARED_CONTENT_SOURCE = "__shared__"
         private const val SCENE_CUT_COSINE_THRESHOLD = 0.78f
         private const val MIN_SCENE_GAP_MS = 8_000L
     }

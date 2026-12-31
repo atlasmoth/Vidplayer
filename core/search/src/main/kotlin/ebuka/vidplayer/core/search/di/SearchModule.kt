@@ -23,7 +23,7 @@ val searchModule = module {
     single { ObjectBoxStoreProvider(androidContext()) }
     single { VisualModelManager(androidContext(), get()) }
     single { LiteRtEmbeddingClient(get(), get()) }
-    single { VectorIndexStore(get()) }
+    single { VectorIndexStore(androidContext(), get()) }
     single { DuplicateFinderEngine(androidContext(), get()) }
     single { KeyframeSampler(androidContext()) }
     single {

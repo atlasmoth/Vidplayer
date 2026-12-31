@@ -12,6 +12,7 @@ import ebuka.vidplayer.core.data.local.prefs.PreferencesRepository
 import ebuka.vidplayer.core.data.local.vector.VideoVectorEntity
 import ebuka.vidplayer.core.model.VideoItem
 import ebuka.vidplayer.core.model.VisualIndexDensity
+import ebuka.vidplayer.core.search.ContentFingerprint
 import ebuka.vidplayer.core.search.KeyframeSampler
 import ebuka.vidplayer.core.search.LiteRtEmbeddingClient
 import ebuka.vidplayer.core.search.PlaybackYieldSignal
@@ -30,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.withContext
 
 class VisualIndexWorker(
     appContext: Context,
@@ -46,6 +48,7 @@ class VisualIndexWorker(
 
     private data class DecodedVideoFrames(
         val video: VideoItem,
+        val contentKey: String,
         val frames: List<Pair<Long, ByteArray>>,
     )
 
@@ -100,31 +103,54 @@ class VisualIndexWorker(
                 return Result.success()
             }
 
-            val validIds = allVideos.mapTo(HashSet(allVideos.size)) { it.id }
-            vectorIndexStore.pruneDeletedVideos(validIds)
+            // Compute fast 3-point partial SHA-256 content keys (<1ms/file), bind all active videos,
+            // and migrate legacy videoId-keyed vectors in-place with ZERO re-indexing!
+            val contentKeys = withContext(Dispatchers.IO) {
+                val map = HashMap<String, String>(allVideos.size)
+                for (video in allVideos) {
+                    map[video.id] = ContentFingerprint.computeContentKey(applicationContext, video)
+                }
+                map
+            }
+            vectorIndexStore.bindAndMigrateInPlace(allVideos, contentKeys)
 
-            val passLevels = if (forceReindex) {
+            val passLevelsByKey = if (forceReindex) {
                 emptyMap()
             } else {
-                vectorIndexStore.getPassLevelByVideoId(VisualModelManager.MODEL_VERSION)
+                vectorIndexStore.getPassLevelByContentKey(VisualModelManager.MODEL_VERSION)
             }
 
-            val stage1Pending = allVideos.filter { (passLevels[it.id] ?: 0) < VideoVectorEntity.PASS_FAST }
-            val stage2Pending = allVideos.filter { (passLevels[it.id] ?: 0) < VideoVectorEntity.PASS_DEEP }
+            // Deduplicate pending indexing work by contentKey so identical videos across
+            // multiple sources are decoded and embedded only ONCE.
+            val seenStage1Keys = HashSet<String>()
+            val stage1Pending = ArrayList<Pair<VideoItem, String>>()
+            val seenStage2Keys = HashSet<String>()
+            val stage2Pending = ArrayList<Pair<VideoItem, String>>()
+            for (video in allVideos) {
+                val key = contentKeys[video.id] ?: video.id
+                val level = passLevelsByKey[key] ?: 0
+                if (level < VideoVectorEntity.PASS_FAST && seenStage1Keys.add(key)) {
+                    stage1Pending += video to key
+                }
+                if (level < VideoVectorEntity.PASS_DEEP && seenStage2Keys.add(key)) {
+                    stage2Pending += video to key
+                }
+            }
 
             if (stage1Pending.isEmpty() && stage2Pending.isEmpty()) {
                 coordinator.markWorkerFinished()
                 return Result.success()
             }
 
-            coordinator.markWorkerStarted(totalVideos = allVideos.size, initialIndexed = passLevels.size)
+            val uniqueContentCount = contentKeys.values.toSet().size
+            coordinator.markWorkerStarted(totalVideos = uniqueContentCount, initialIndexed = passLevelsByKey.size)
 
             if (stage1Pending.isNotEmpty()) {
-                val initialFastDone = allVideos.size - stage1Pending.size
+                val initialFastDone = (uniqueContentCount - stage1Pending.size).coerceAtLeast(0)
                 runStage1FastThumbnailPass(
                     pending = stage1Pending,
                     initialCompleted = initialFastDone,
-                    totalVideos = allVideos.size,
+                    totalVideos = uniqueContentCount,
                 )
             }
 
@@ -133,12 +159,12 @@ class VisualIndexWorker(
                 if (deferStage2) {
                     coordinator.scheduleStage2OnCharger()
                 } else {
-                    val initialDeepDone = allVideos.size - stage2Pending.size
+                    val initialDeepDone = (uniqueContentCount - stage2Pending.size).coerceAtLeast(0)
                     runStage2PipelinedDeepPass(
                         pending = stage2Pending,
                         density = density,
                         initialCompleted = initialDeepDone,
-                        totalVideos = allVideos.size,
+                        totalVideos = uniqueContentCount,
                     )
                 }
             }
@@ -160,7 +186,7 @@ class VisualIndexWorker(
     }
 
     private suspend fun runStage1FastThumbnailPass(
-        pending: List<VideoItem>,
+        pending: List<Pair<VideoItem, String>>,
         initialCompleted: Int,
         totalVideos: Int,
     ) = coroutineScope {
@@ -172,10 +198,10 @@ class VisualIndexWorker(
                 stageLabel = "Fast pass",
                 completed = completed,
                 total = totalVideos,
-                currentTitle = chunk.first().title,
+                currentTitle = chunk.first().first.title,
             )
 
-            val thumbBytesList = chunk.map { video ->
+            val thumbBytesList = chunk.map { (video, _) ->
                 async(Dispatchers.IO) {
                     keyframeSampler.readCachedThumbnailBytes(video)
                         ?: keyframeSampler.extractSingleFrameBytes(video)
@@ -187,7 +213,7 @@ class VisualIndexWorker(
                 stageLabel = "Fast pass",
                 completed = completed,
                 total = totalVideos,
-                currentTitle = chunk.first().title,
+                currentTitle = chunk.first().first.title,
             )
 
             val imageInputs = ArrayList<ByteArray>(chunk.size)
@@ -205,7 +231,7 @@ class VisualIndexWorker(
             }
 
             val titleEmbeddings = embeddingClient.embedVideoMetadataBatch(
-                chunk.map { it.title to it.folderPath },
+                chunk.map { (video, _) -> video.title to video.folderPath },
             )
 
             val imageByIndex = HashMap<Int, FloatArray>(imageVideoIndices.size)
@@ -217,13 +243,13 @@ class VisualIndexWorker(
             val nowMs = System.currentTimeMillis()
             val batchToStore = LinkedHashMap<String, List<VideoVectorEntity>>(chunk.size)
             for (i in chunk.indices) {
-                val video = chunk[i]
+                val (_, contentKey) = chunk[i]
                 val entities = ArrayList<VideoVectorEntity>(2)
                 imageByIndex[i]?.let { vec ->
                     entities += VideoVectorEntity(
                         0L,
-                        video.id,
-                        video.sourceId,
+                        contentKey,
+                        VectorIndexStore.SHARED_CONTENT_SOURCE,
                         VideoVectorEntity.TIMESTAMP_THUMBNAIL,
                         VideoVectorEntity.PASS_FAST,
                         VisualModelManager.MODEL_VERSION,
@@ -234,8 +260,8 @@ class VisualIndexWorker(
                 titleEmbeddings.getOrNull(i)?.let { vec ->
                     entities += VideoVectorEntity(
                         0L,
-                        video.id,
-                        video.sourceId,
+                        contentKey,
+                        VectorIndexStore.SHARED_CONTENT_SOURCE,
                         VideoVectorEntity.TIMESTAMP_TITLE,
                         VideoVectorEntity.PASS_FAST,
                         VisualModelManager.MODEL_VERSION,
@@ -244,7 +270,7 @@ class VisualIndexWorker(
                     )
                 }
                 if (entities.isNotEmpty()) {
-                    batchToStore[video.id] = entities
+                    batchToStore[contentKey] = entities
                 }
             }
 
@@ -252,27 +278,27 @@ class VisualIndexWorker(
                 vectorIndexStore.upsertVideoVectorsBatch(batchToStore)
             }
             completed += chunk.size
-            coordinator.markPausedForPlayback(false, "Fast pass · ${chunk.last().title}")
+            coordinator.markPausedForPlayback(false, "Fast pass · ${chunk.last().first.title}")
             promoteForeground(
                 stageLabel = "Fast pass",
                 completed = completed,
                 total = totalVideos,
-                currentTitle = chunk.last().title,
+                currentTitle = chunk.last().first.title,
                 pausedForPlayback = false,
             )
         }
     }
 
     private suspend fun runStage2PipelinedDeepPass(
-        pending: List<VideoItem>,
+        pending: List<Pair<VideoItem, String>>,
         density: VisualIndexDensity,
         initialCompleted: Int,
         totalVideos: Int,
     ) = coroutineScope {
         var completed = initialCompleted
-        val workQueue = Channel<VideoItem>(capacity = Channel.UNLIMITED)
-        for (video in pending) {
-            workQueue.send(video)
+        val workQueue = Channel<Pair<VideoItem, String>>(capacity = Channel.UNLIMITED)
+        for (item in pending) {
+            workQueue.send(item)
         }
         workQueue.close()
 
@@ -281,7 +307,7 @@ class VisualIndexWorker(
         val decoderGate = kotlinx.coroutines.sync.Semaphore(1)
         val producers = List(DECODER_WORKERS) {
             launch(Dispatchers.IO) {
-                for (video in workQueue) {
+                for ((video, contentKey) in workQueue) {
                     if (isStopped) throw CancellationException()
                     while (
                         playbackYieldSignal.isMainPlayerActive.value ||
@@ -301,7 +327,7 @@ class VisualIndexWorker(
                     } else {
                         keyframeSampler.extractFramesToJpegBytes(video, density)
                     }
-                    decodedChannel.send(DecodedVideoFrames(video = video, frames = frames))
+                    decodedChannel.send(DecodedVideoFrames(video = video, contentKey = contentKey, frames = frames))
                 }
             }
         }
@@ -318,6 +344,7 @@ class VisualIndexWorker(
             for (decoded in decodedChannel) {
                 if (isStopped) throw CancellationException()
                 val video = decoded.video
+                val contentKey = decoded.contentKey
                 yieldWhilePlaying(
                     stageLabel = "Deep scenes",
                     completed = completed,
@@ -340,8 +367,8 @@ class VisualIndexWorker(
                         lastAcceptedVisual = emb
                         collected += VideoVectorEntity(
                             0L,
-                            video.id,
-                            video.sourceId,
+                            contentKey,
+                            VectorIndexStore.SHARED_CONTENT_SOURCE,
                             decoded.frames[i].first,
                             VideoVectorEntity.PASS_DEEP,
                             VisualModelManager.MODEL_VERSION,
@@ -351,13 +378,13 @@ class VisualIndexWorker(
                     }
                 }
 
-                val titleVec = vectorIndexStore.getTitleEmbeddingForVideo(video.id, VisualModelManager.MODEL_VERSION)
+                val titleVec = vectorIndexStore.getTitleEmbeddingForContentKey(contentKey, VisualModelManager.MODEL_VERSION)
                     ?: embeddingClient.embedVideoMetadata(video.title, video.folderPath)
                 if (titleVec != null) {
                     collected += VideoVectorEntity(
                         0L,
-                        video.id,
-                        video.sourceId,
+                        contentKey,
+                        VectorIndexStore.SHARED_CONTENT_SOURCE,
                         VideoVectorEntity.TIMESTAMP_TITLE,
                         VideoVectorEntity.PASS_DEEP,
                         VisualModelManager.MODEL_VERSION,
@@ -367,7 +394,7 @@ class VisualIndexWorker(
                 }
 
                 if (collected.isNotEmpty()) {
-                    vectorIndexStore.upsertVideoVectors(video.id, collected)
+                    vectorIndexStore.upsertVideoVectors(contentKey, collected)
                 }
                 completed++
                 promoteForeground(
