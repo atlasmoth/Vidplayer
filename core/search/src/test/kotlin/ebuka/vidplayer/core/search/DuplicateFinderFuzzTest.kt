@@ -182,11 +182,11 @@ class DuplicateFinderFuzzTest {
             sizeBytes = keeper.sizeBytes,
             durationMs = keeper.durationMs,
             videos = listOf(keeper, extra1, extra2),
-            kind = DuplicateMatchKind.REENCODE,
+            kind = DuplicateMatchKind.EXACT,
             recommendedKeeperId = keeper.id,
         )
         assertEquals(100_000_000L, group.reclaimableBytes)
-        assertFalse(group.isExactByteMatch)
+        assertTrue(group.isExactByteMatch)
     }
 
     private fun makeVideo(

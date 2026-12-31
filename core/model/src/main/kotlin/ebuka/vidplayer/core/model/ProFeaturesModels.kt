@@ -27,8 +27,6 @@ data class FolderPlaybackProfile(
 
 enum class DuplicateMatchKind(val label: String, val badgeLabel: String) {
     EXACT("Exact Copies", "Exact Copy"),
-    REENCODE("Re-encodes", "Re-encode"),
-    TRIMMED_CLIP("Shorter Clips", "Shorter Clip"),
 }
 
 data class DuplicateScanProgress(

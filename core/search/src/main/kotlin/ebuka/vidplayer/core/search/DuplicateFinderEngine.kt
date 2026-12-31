@@ -27,19 +27,28 @@ class DuplicateFinderEngine(
         videos: List<VideoItem>,
         onProgress: (DuplicateScanProgress) -> Unit = {},
     ): List<DuplicateVideoGroup> = withContext(Dispatchers.IO) {
-        if (videos.size < 2) {
-            onProgress(DuplicateScanProgress(isScanning = false, stageLabel = "Done", processed = videos.size, total = videos.size))
+        // Deduplicate entries pointing to the exact same physical file on disk (e.g. overlapping
+        // or nested folder sources) so a single file can never be flagged as a duplicate of itself.
+        val seenCanonicalKeys = HashSet<String>(videos.size)
+        val distinctFiles = ArrayList<VideoItem>(videos.size)
+        for (video in videos) {
+            if (video.sizeBytes < MIN_EXACT_SIZE_BYTES) continue
+            val key = canonicalFileKey(video) ?: continue
+            if (seenCanonicalKeys.add(key)) {
+                distinctFiles += video
+            }
+        }
+
+        if (distinctFiles.size < 2) {
+            onProgress(DuplicateScanProgress(isScanning = false, stageLabel = "Done", processed = distinctFiles.size, total = distinctFiles.size))
             return@withContext emptyList()
         }
 
-        val byId = videos.associateBy { it.id }
         val results = ArrayList<DuplicateVideoGroup>()
-        val claimedIds = HashSet<String>()
 
-        // Tier 1: Exact file copies via size pre-grouping + 3-point partial SHA-256
-        onProgress(DuplicateScanProgress(isScanning = true, stageLabel = "Checking exact copies…", processed = 0, total = videos.size))
-        val sizeBuckets = videos
-            .filter { it.sizeBytes >= MIN_EXACT_SIZE_BYTES }
+        // Exact file copies via size pre-grouping + 3-point partial SHA-256 (start + mid + end)
+        onProgress(DuplicateScanProgress(isScanning = true, stageLabel = "Checking exact copies…", processed = 0, total = distinctFiles.size))
+        val sizeBuckets = distinctFiles
             .groupBy { it.sizeBytes }
             .values
             .filter { it.size >= 2 }
@@ -79,202 +88,24 @@ class DuplicateFinderEngine(
                     isVisualMatch = false,
                     similarityPercent = 100,
                 )
-                ranked.forEach { claimedIds.add(it.id) }
             }
         }
 
-        // Tier 2A: AI visual perceptual clustering (duration-guarded)
-        val remainingAfterExact = videos.filter { it.id !in claimedIds }
-        val remainingIds = remainingAfterExact.mapTo(HashSet()) { it.id }
-        if (remainingIds.size >= 2) {
-            onProgress(
-                DuplicateScanProgress(
-                    isScanning = true,
-                    stageLabel = "Analyzing visual re-encodes…",
-                    processed = 0,
-                    total = remainingIds.size,
-                ),
-            )
-            val aiClusters = vectorIndexStore.findPerceptualDuplicateGroups(
-                validVideoIds = remainingIds,
-                minSimilarity = AI_REENCODE_MIN_SIMILARITY,
-            )
-            for ((clusterIds, sim) in aiClusters) {
-                val items = clusterIds.mapNotNull { byId[it] }.filter { it.id !in claimedIds }
-                if (items.size < 2) continue
-                // Partition cluster into duration-compatible sub-groups so clips of different lengths don't merge
-                val subGroups = partitionByCompatibleDuration(items)
-                for (sub in subGroups) {
-                    if (sub.size < 2) continue
-                    val ranked = rankBestFirst(sub)
-                    val keeper = ranked.first()
-                    results += DuplicateVideoGroup(
-                        groupKey = "reencode_ai_${keeper.id}",
-                        sizeBytes = keeper.sizeBytes,
-                        durationMs = keeper.durationMs,
-                        videos = ranked,
-                        kind = DuplicateMatchKind.REENCODE,
-                        recommendedKeeperId = keeper.id,
-                        isVisualMatch = true,
-                        similarityPercent = (sim * 100f).roundToInt().coerceIn(90, 100),
-                    )
-                    ranked.forEach { claimedIds.add(it.id) }
-                }
+        onProgress(DuplicateScanProgress(isScanning = false, stageLabel = "Done", processed = distinctFiles.size, total = distinctFiles.size))
+        results.sortedByDescending { it.reclaimableBytes }
+    }
+
+    private fun canonicalFileKey(video: VideoItem): String? {
+        val parsed = runCatching { Uri.parse(video.uri) }.getOrNull() ?: return null
+        val scheme = parsed.scheme?.lowercase()
+        return when (scheme) {
+            "file" -> {
+                val path = parsed.path ?: return null
+                runCatching { File(path).canonicalPath }.getOrElse { path }
             }
+            "content" -> video.uri
+            else -> null
         }
-
-        // Tier 2B: Lightweight 3-frame 64-bit dHash fallback for unindexed local videos sharing similar duration
-        val dhashPool = videos.filter { v ->
-            v.id !in claimedIds && v.durationMs >= 2_000L && isLocalUri(v.uri)
-        }
-        val dhashCandidates = findDurationPairedCandidates(dhashPool).take(MAX_DHASH_CANDIDATES)
-        if (dhashCandidates.size >= 2) {
-            onProgress(
-                DuplicateScanProgress(
-                    isScanning = true,
-                    stageLabel = "Fingerprinting re-encodes…",
-                    processed = 0,
-                    total = dhashCandidates.size,
-                ),
-            )
-            val fingerprints = HashMap<String, List<Long>>(dhashCandidates.size)
-            for ((idx, video) in dhashCandidates.withIndex()) {
-                val fp = extractThreeFrameFingerprint(video)
-                if (fp != null) {
-                    fingerprints[video.id] = fp
-                }
-                if ((idx + 1) % 6 == 0 || idx + 1 == dhashCandidates.size) {
-                    onProgress(
-                        DuplicateScanProgress(
-                            isScanning = true,
-                            stageLabel = "Fingerprinting re-encodes…",
-                            processed = idx + 1,
-                            total = dhashCandidates.size,
-                        ),
-                    )
-                }
-            }
-
-            if (fingerprints.size >= 2) {
-                val parent = HashMap<String, String>()
-                fun find(x: String): String {
-                    var r = x
-                    while (parent[r] != null && parent[r] != r) r = parent[r]!!
-                    var cur = x
-                    while (cur != r) {
-                        val next = parent[cur] ?: break
-                        parent[cur] = r
-                        cur = next
-                    }
-                    return r
-                }
-                fun union(a: String, b: String) {
-                    val ra = find(a)
-                    val rb = find(b)
-                    if (ra != rb) parent[ra] = rb
-                }
-
-                val sortedByDur = dhashCandidates
-                    .filter { it.id in fingerprints }
-                    .sortedBy { it.durationMs }
-                val bestSim = HashMap<String, Float>()
-                for (i in sortedByDur.indices) {
-                    val a = sortedByDur[i]
-                    val fpA = fingerprints[a.id] ?: continue
-                    for (j in i + 1 until sortedByDur.size) {
-                        val b = sortedByDur[j]
-                        // Break early once duration gap exceeds max possible tolerance
-                        val maxAllowed = max(3_500L, (b.durationMs * 0.05).toLong())
-                        if (b.durationMs - a.durationMs > maxAllowed) break
-                        if (!durationsAreCompatible(a.durationMs, b.durationMs)) continue
-                        val fpB = fingerprints[b.id] ?: continue
-                        val sim = fingerprintSimilarity(fpA, fpB)
-                        if (sim >= DHASH_REENCODE_MIN_SIMILARITY) {
-                            union(a.id, b.id)
-                            bestSim[a.id] = max(bestSim[a.id] ?: 0f, sim)
-                            bestSim[b.id] = max(bestSim[b.id] ?: 0f, sim)
-                        }
-                    }
-                }
-
-                val dhashClusters = HashMap<String, MutableList<VideoItem>>()
-                for (v in sortedByDur) {
-                    dhashClusters.getOrPut(find(v.id)) { ArrayList() }.add(v)
-                }
-                for (cluster in dhashClusters.values) {
-                    if (cluster.size < 2) continue
-                    val ranked = rankBestFirst(cluster)
-                    val keeper = ranked.first()
-                    val avgSim = ranked.mapNotNull { bestSim[it.id] }.average().toFloat()
-                        .coerceIn(DHASH_REENCODE_MIN_SIMILARITY, 1f)
-                    results += DuplicateVideoGroup(
-                        groupKey = "reencode_dhash_${keeper.id}",
-                        sizeBytes = keeper.sizeBytes,
-                        durationMs = keeper.durationMs,
-                        videos = ranked,
-                        kind = DuplicateMatchKind.REENCODE,
-                        recommendedKeeperId = keeper.id,
-                        isVisualMatch = true,
-                        similarityPercent = (avgSim * 100f).roundToInt().coerceIn(88, 100),
-                    )
-                    ranked.forEach { claimedIds.add(it.id) }
-                }
-            }
-        }
-
-        // Tier 3: Shorter / trimmed clips contained within longer indexed videos
-        val durationsById = videos.associate { it.id to it.durationMs }
-        onProgress(
-            DuplicateScanProgress(
-                isScanning = true,
-                stageLabel = "Finding shorter clips…",
-                processed = videos.size,
-                total = videos.size,
-            ),
-        )
-        val clipMatches = vectorIndexStore.findContainedClipPairs(
-            durationsByVideoId = durationsById,
-            minFrameSimilarity = 0.94f,
-            minContainmentFraction = 0.78,
-        )
-        val clipsByLonger = HashMap<String, MutableList<Pair<VideoItem, Float>>>()
-        for (match in clipMatches) {
-            if (match.shorterId in claimedIds) continue
-            val shorter = byId[match.shorterId] ?: continue
-            val longer = byId[match.longerId] ?: continue
-            if (longer.durationMs <= shorter.durationMs) continue
-            clipsByLonger.getOrPut(longer.id) { ArrayList() }.add(shorter to match.score)
-        }
-        for ((longerId, shorters) in clipsByLonger) {
-            val longer = byId[longerId] ?: continue
-            val distinctShorters = shorters
-                .distinctBy { it.first.id }
-                .sortedByDescending { it.first.sizeBytes }
-            if (distinctShorters.isEmpty()) continue
-            val avgScore = distinctShorters.map { it.second }.average().toFloat().coerceIn(0.78f, 1f)
-            val allInGroup = listOf(longer) + distinctShorters.map { it.first }
-            results += DuplicateVideoGroup(
-                groupKey = "clip_${longer.id}",
-                sizeBytes = longer.sizeBytes,
-                durationMs = longer.durationMs,
-                videos = allInGroup,
-                kind = DuplicateMatchKind.TRIMMED_CLIP,
-                recommendedKeeperId = longer.id,
-                isVisualMatch = true,
-                similarityPercent = (avgScore * 100f).roundToInt().coerceIn(78, 100),
-            )
-        }
-
-        onProgress(DuplicateScanProgress(isScanning = false, stageLabel = "Done", processed = videos.size, total = videos.size))
-        results.sortedWith(
-            compareBy<DuplicateVideoGroup> {
-                when (it.kind) {
-                    DuplicateMatchKind.EXACT -> 0
-                    DuplicateMatchKind.REENCODE -> 1
-                    DuplicateMatchKind.TRIMMED_CLIP -> 2
-                }
-            }.thenByDescending { it.reclaimableBytes },
-        )
     }
 
     private fun partialSha256ForVideo(video: VideoItem): String? {

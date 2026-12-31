@@ -103,8 +103,6 @@ data class DuplicatesUiState(
         }
 
     val exactCount: Int get() = groups.count { it.kind == DuplicateMatchKind.EXACT }
-    val reencodeCount: Int get() = groups.count { it.kind == DuplicateMatchKind.REENCODE }
-    val clipCount: Int get() = groups.count { it.kind == DuplicateMatchKind.TRIMMED_CLIP }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -254,7 +252,7 @@ fun DuplicatesSheet(
                                         color = MaterialTheme.colorScheme.onSurface,
                                     )
                                     Text(
-                                        text = "${state.groups.size} group(s) · ${state.exactCount} exact · ${state.reencodeCount} re-encode · ${state.clipCount} clip",
+                                        text = "${state.groups.size} exact duplicate group(s) (100% SHA-256 verified)",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     )
@@ -316,36 +314,6 @@ fun DuplicatesSheet(
                     }
                 }
 
-                item(key = "filters") {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FilterChip(
-                            selected = state.filterKind == null,
-                            onClick = { onSelectFilter(null) },
-                            label = { Text("All (${state.groups.size})") },
-                        )
-                        FilterChip(
-                            selected = state.filterKind == DuplicateMatchKind.EXACT,
-                            onClick = { onSelectFilter(DuplicateMatchKind.EXACT) },
-                            label = { Text("Exact (${state.exactCount})") },
-                        )
-                        FilterChip(
-                            selected = state.filterKind == DuplicateMatchKind.REENCODE,
-                            onClick = { onSelectFilter(DuplicateMatchKind.REENCODE) },
-                            label = { Text("Re-encodes (${state.reencodeCount})") },
-                        )
-                        FilterChip(
-                            selected = state.filterKind == DuplicateMatchKind.TRIMMED_CLIP,
-                            onClick = { onSelectFilter(DuplicateMatchKind.TRIMMED_CLIP) },
-                            label = { Text("Shorter Clips (${state.clipCount})") },
-                        )
-                    }
-                }
-
                 items(state.filteredGroups, key = { it.groupKey }) { group ->
                     DuplicateGroupCard(
                         group = group,
@@ -379,7 +347,7 @@ fun DuplicatesSheet(
                                 style = MaterialTheme.typography.titleMedium,
                             )
                             Text(
-                                text = "No exact file copies, visual re-encodes, or trimmed clips were found.",
+                                text = "No exact duplicate files were found.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -440,21 +408,9 @@ private fun DuplicateGroupCard(
     onPlayVideo: (VideoItem) -> Unit,
     onEnsureThumbnail: (VideoItem) -> Unit,
 ) {
-    val badgeBg = when (group.kind) {
-        DuplicateMatchKind.EXACT -> MaterialTheme.colorScheme.primaryContainer
-        DuplicateMatchKind.REENCODE -> MaterialTheme.colorScheme.tertiaryContainer
-        DuplicateMatchKind.TRIMMED_CLIP -> MaterialTheme.colorScheme.secondaryContainer
-    }
-    val badgeFg = when (group.kind) {
-        DuplicateMatchKind.EXACT -> MaterialTheme.colorScheme.onPrimaryContainer
-        DuplicateMatchKind.REENCODE -> MaterialTheme.colorScheme.onTertiaryContainer
-        DuplicateMatchKind.TRIMMED_CLIP -> MaterialTheme.colorScheme.onSecondaryContainer
-    }
-    val badgeIcon = when (group.kind) {
-        DuplicateMatchKind.EXACT -> Icons.Rounded.Verified
-        DuplicateMatchKind.REENCODE -> Icons.Rounded.VideoFile
-        DuplicateMatchKind.TRIMMED_CLIP -> Icons.Rounded.ContentCut
-    }
+    val badgeBg = MaterialTheme.colorScheme.primaryContainer
+    val badgeFg = MaterialTheme.colorScheme.onPrimaryContainer
+    val badgeIcon = Icons.Rounded.Verified
 
     Surface(
         shape = RoundedCornerShape(20.dp),
@@ -591,7 +547,7 @@ private fun DuplicateGroupCard(
                                 contentColor = MaterialTheme.colorScheme.primary,
                             ) {
                                 Text(
-                                    text = if (group.kind == DuplicateMatchKind.TRIMMED_CLIP) "Keep · Full Video" else "Keep · Best Quality",
+                                    text = "Keep · Original",
                                     style = MaterialTheme.typography.labelSmall,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
