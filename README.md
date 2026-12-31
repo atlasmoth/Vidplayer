@@ -42,14 +42,14 @@ Built for candybar phones, foldables (including Tabletop/Flex mode), and wide ta
 ## Highlights
 
 ### On-Device AI — Visual Search, Speech & Voice Packs (100% Offline)
-- **Multimodal Scene & Photo Search (`LiteRT-LM` + `EmbeddingGemma 2`)**: Describe any scene in natural language, pick a photo, tap **Find similar scenes** from a paused video frame, or use Android's **Open with / Share image → Vidplayer** to jump straight to matching timestamps across your entire library.
-- **Native C++ HNSW Vector Index (`ObjectBox 5.4.2`)**: Millisecond cosine-similarity graph search over 512-dimensional Matryoshka vectors with automatic stale/deleted video pruning.
+- **Multimodal Scene & Photo Search (`LiteRT-LM` + `EmbeddingGemma 2`)**: Describe any scene in natural language, pick a photo, tap **Find similar scenes** from a paused video frame, or use Android's **Open with / Share image → Vidplayer** to jump straight to matching timestamps across your entire library. Exact text matches rank strictly ahead of semantic-only hits, and long-press or S Pen hover previews start directly at the matched timestamp.
+- **Native C++ HNSW Vector Index (`ObjectBox 5.4.2`)**: Millisecond cosine-similarity graph search over 512-dimensional Matryoshka vectors keyed by **3-point partial SHA-256 content fingerprints** (so identical videos imported across multiple sources share embeddings with zero duplicate indexing) with strict Locked Vault isolation and ref-counted pruning.
 - **Two-Stage Thermal-Aware Background Indexing**:
   - **Stage 1 (Fast Pass)**: Batched OpenCL GPU inference over cached disk thumbnails + titles makes large libraries searchable in minutes.
   - **Stage 2 (Pipelined Deep Scenes)**: Multi-threaded keyframe decoding piped into batched GPU inference, with `PowerManager` thermal throttling/cooldown, charging-only option, playback yield, interactive search priority, and **zero-touch incremental auto-indexing** when new videos sync.
   - Both model download and indexing run as chained long-running foreground **WorkManager** jobs (`FOREGROUND_SERVICE_DATA_SYNC`) with live progress notifications and HTTP `Range` resume.
 - **Live Smart Collections**: Pin any natural-language prompt (e.g., *"night city drives"*, *"concerts"*) into a self-updating AI collection backed by instant ObjectBox HNSW queries.
-- **Perceptual Visual Duplicate Finder**: Combines exact-size matching with ObjectBox HNSW perceptual similarity (`≥ 96%`) to catch re-encoded, resized, or renamed duplicates and keep the highest-quality copy.
+- **Exact SHA-256 Duplicate Finder**: Detects 100% byte-identical duplicate video files via file size + 3-point partial SHA-256 with canonical physical-path deduplication so overlapping folders never flag a single file as a duplicate of itself.
 - **Automatic AI Visual Scene Chapters**: Automatically detects visual scene transitions from indexed keyframes to populate scrubber chapter ticks on videos without embedded chapters.
 - **Offline Auto-Subtitles & Spoken-Word Quote Search (`Moonshine Tiny EN`, 28 MB)**: Transcribe any video offline into synced `.srt` subtitles and automatically embed spoken segments into ObjectBox HNSW so searching a spoken quote jumps to the exact second it was said.
 - **Offline AI Subtitle Dubbing & Voice Packs (`Gradium / Kyutai Pocket TTS` + `Kokoro Studio`)**:
@@ -59,9 +59,9 @@ Built for candybar phones, foldables (including Tabletop/Flex mode), and wide ta
 
 ### Library & Sources
 - **Unified Add Folder & All Files Access**: Requests All Files Access (`MANAGE_EXTERNAL_STORAGE`) on **Add folder** and opens an Expressive folder browser for internal storage, Downloads, Movies, DCIM, SD cards, and USB OTG drives (with a system SAF picker fallback), plus **SMB2/SMB3 NAS shares**, **WebDAV servers**, and companion **Vids LAN servers**.
-- **Adaptive Grid, List & Detailed List**: Switch views via an Expressive connected toggle group with custom scrollbars, scroll-to-top FABs, visible-first 4× parallel WebP thumbnails, and S Pen / mouse hover or long-press muted live previews.
-- **Continue Watching, Recently Watched Sidebar, Folders, Favorites & Playlists**: Clickable **Continue watching ›** drawer with Recently Watched history, nested folder tree with breadcrumbs, cross-folder playlists, and Material 3 Home Screen Widget.
-- **Media Inspector, Biometric Vault & LAN Tools**: Inspect HDR/codec/bitrate/audio tracks; lock sources behind Fingerprint/Face/PIN with `FLAG_SECURE`; built-in Wi-Fi upload server (`:8765`), JSON backup/restore, and **Vids LAN handoff & watch-progress sync**.
+- **Adaptive Grid, List & Detailed List**: Switch views via an Expressive connected toggle group with custom scrollbars, scroll-to-top FABs, Navigation 3 shared-element transitions into the player, visible-first 4× parallel WebP thumbnails, and S Pen / mouse hover or long-press muted live previews (jumping straight to matched timestamps during semantic search).
+- **History, Folders, Favorites, Playlists & AppFunctions**: Unified History tab with **All / In Progress** filter chips and one-click clear for search and watch history, conditional Folders tab (auto-hidden when a source has no subfolders), cross-folder playlists, **Jetpack AppFunctions (`1.0.0`)** with Locked Vault protection, and Material 3 Home Screen Widget.
+- **Media Inspector, Biometric Vault & Vidplayer Link**: Inspect HDR/codec/bitrate/audio tracks; lock sources behind Fingerprint/Face/PIN with `FLAG_SECURE`; built-in Wi-Fi upload server (`:8765`), JSON backup/restore, and **Vidplayer Link** two-way LAN & Tailscale remote library browsing, remote AI search, playback handoff, and remote control with Vidplayer for macOS.
 
 ### Video Player
 - **Theater & Fullscreen Modes**: OLED ambient cinema glow in Theater mode, foldable Tabletop split layout, system PiP, Android Live Updates playback notification, and a draggable in-app floating mini player with zero-rebuffer handoff.
@@ -86,7 +86,7 @@ Vidplayer/
 └── feature/
     ├── library/{api,impl}   # Adaptive library, Smart Collections, Recently Watched sidebar, AI Hub sheet
     ├── player/{api,impl}    # Player screen, gestures, queue sidebar, Tools/Tracks/AI Dub/Cast sheets
-    └── sources/{api,impl}   # Sources management, SMB/WebDAV/Vids LAN sync, Wi-Fi transfer, Perceptual Storage Analyzer
+    └── sources/{api,impl}   # Sources management, SMB/WebDAV/Vidplayer Link sync, Wi-Fi transfer, Exact Duplicate Finder
 ```
 
 ## Tech Stack
